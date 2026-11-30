@@ -5,10 +5,10 @@ if os.getenv(key="ENV", default="dev") == "dev":
     load_dotenv(dotenv_path="dev.env")
 
 STORAGE_OPTIONS = {
-    "AWS_ACCESS_KEY_ID": os.getenv("MINIO_SERVER_ROOT_USER"),
-    "AWS_SECRET_ACCESS_KEY": os.getenv("MINIO_SERVER_ROOT_PASSWORD"),
+    "AWS_ACCESS_KEY_ID": os.getenv("S3_ACCESS_KEY"),
+    "AWS_SECRET_ACCESS_KEY": os.getenv("S3_SECRET_KEY"),
     "AWS_REGION": "us-east-1",
-    "AWS_ENDPOINT_URL": f"http://{os.getenv("MINIO_SERVER_NAME")}:9000",
+    "AWS_ENDPOINT_URL": f"http://{os.getenv("S3_SERVER_NAME")}:9000",
     'AWS_ALLOW_HTTP': 'true',
     'aws_conditional_put': 'etag'
 }
