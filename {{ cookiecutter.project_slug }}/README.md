@@ -51,6 +51,23 @@ cp template.env .env
 ```
 2. Edit `.env` with your own configuration values.
 
+| Variable          | Description                                                                                                   | Example                |
+|-------------------|---------------------------------------------------------------------------------------------------------------|------------------------|
+| `RUSTFS_VERSION`  | Tag of the [`rustfs/rustfs`](https://hub.docker.com/r/rustfs/rustfs) Docker image                             | `latest`               |
+| `S3_ACCESS_KEY`   | Access key (username) of the RustFS admin account, also used by the code to authenticate against S3           | `admin`                |
+| `S3_SECRET_KEY`   | Secret key (password) of the RustFS admin account                                                             | *(strong password)*    |
+| `S3_SERVER_NAME`  | Hostname of the RustFS server: used as its container name and to build the S3 endpoint `http://<name>:9000`. Hostname only, no protocol or port | `rustfs` |
+| `AWS_CLI_VERSION` | Tag of the [`amazon/aws-cli`](https://hub.docker.com/r/amazon/aws-cli) Docker image used to create the buckets | `latest`               |
+| `BUCKETS`         | Space-separated list of buckets to create at startup. Names must be lowercase, 3–63 characters, letters, digits, `-` and `.` only | `"bronze silver gold"` |
+
+> `S3_SECRET_KEY` should be a long random string. Use the following command to generate one:
+>
+> ```bash
+> openssl rand -hex 32
+> ```
+
+> Pin `RUSTFS_VERSION` and `AWS_CLI_VERSION` to specific versions for reproducible environments.
+
 ### Run the project
 
 You can run the project with Docker Compose:
