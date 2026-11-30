@@ -14,8 +14,8 @@ Author: {{ cookiecutter.author }}
 ├─ .pre-commit-config.yaml   <- Configuration for pre-commit hooks to enforce code style.
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
 ├─ config/                   <- Contains configuration files used by the project.
-│   └─ minio-mc/                        <- Configuration directory for the MinIO client (mc) used to manage MinIO buckets.
-│       └─ init.sh                                 <- Shell script executed to initialize MinIO buckets at container startup.
+│   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
+│       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
 ├─ docs/                     <- Documentation related to the project.
 ├─ src/                      <- Main source code directory containing the data pipeline logic.
 │   ├─ bronze/                          <- Bronze layer: raw data ingestion.
@@ -57,6 +57,12 @@ You can run the project with Docker Compose:
 ```bash
 docker compose --env-file <path_to_env_file> up
 ```
+
+This starts [RustFS](https://github.com/rustfs/rustfs), an open-source S3-compatible object storage:
+- S3 API: http://localhost:9000
+- Web console: http://localhost:9001/rustfs/console/ (log in with `S3_ACCESS_KEY` / `S3_SECRET_KEY`)
+
+The buckets listed in `BUCKETS` (space-separated) are created automatically at startup.
 
 ## 🙏 Credits
 
