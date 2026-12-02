@@ -10,21 +10,36 @@ Author: {{ cookiecutter.author }}
 ## 📁 Project structure
 
 ```
+├─ .claude/                  <- Claude Code team of agents for this project.
+│   ├─ agents/                          <- project-manager (main agent), data-architect, data-engineer, qa-analyst.
+│   ├─ settings.json                    <- Makes project-manager the default agent of Claude Code sessions.
+│   └─ skills/                          <- Document templates, layer conventions, testing and review checklists.
 ├─ .gitignore                <- Specifies files and directories ignored by Git.
 ├─ .pre-commit-config.yaml   <- Configuration for pre-commit hooks to enforce code style.
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
+├─ CLAUDE.md                 <- Conventions, team protocol and guardrails shared by all agents.
 ├─ config/                   <- Contains configuration files used by the project.
 │   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
 │       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
-├─ docs/                     <- Documentation related to the project.
+├─ data/                     <- Local landing zone for raw source files: data/landing/<source>/ (not versioned).
+├─ docs/                     <- Team documents.
+│   ├─ backlog.md / decisions.md / project-log.md   <- Tasks, decision log and project log (project-manager).
+│   ├─ specs/                           <- Functional specs.
+│   ├─ milestones/                      <- J1 (scope) and J2 (delivery) dossiers.
+│   ├─ architecture/                    <- Designs, data contracts (contracts/), ADRs (adr/) and conformity reviews.
+│   ├─ implementation/                  <- Implementation notes.
+│   └─ qa/                              <- QA reports.
 ├─ src/                      <- Main source code directory containing the data pipeline logic.
-│   ├─ bronze/                          <- Bronze layer: raw data ingestion.
-│   ├─ silver/                          <- Silver layer: standardized and cleaned data transformations.
-│   ├─ gold/                            <- Gold layer: curated and enriched data ready for analytics or exposure.
+│   ├─ __main__.py                      <- Runs the whole pipeline: `python -m <package>` (bronze -> silver -> gold).
+│   ├─ bronze/                          <- Bronze layer: raw data ingestion. `__main__.py` lists the tables to run.
+│   ├─ silver/                          <- Silver layer: cleaned, typed, deduplicated data (+ rejected rows).
+│   ├─ gold/                            <- Gold layer: business-ready, usage-oriented tables.
 │   └─ utils/                           <- Utility modules and helper functions reused across layers.
 ├─ tests/                    <- All test suites for the project.
-│   ├─ integration/                     <- Integration tests verifying that components work together.
-│   └─ unit/                            <- Unit tests for individual functions or classes.
+│   ├─ fixtures/                        <- Small anonymized sample files.
+│   ├─ unit/                            <- Unit tests of transformations.
+│   ├─ integration/                     <- Pipeline chains on fixtures, Delta tables in a temporary directory.
+│   └─ data_quality/                    <- Checks on the real tables (read-only, needs RustFS).
 ├─ docker-compose.yaml       <- Docker Compose file for orchestrating local services.
 ├─ poetry.lock               <- Lock file ensuring dependency version consistency.
 ├─ pyproject.toml            <- Project metadata and dependencies configuration.
@@ -34,6 +49,11 @@ Author: {{ cookiecutter.author }}
 
 ## 🚀 Usage
 ### Virtual environment
+
+Dependencies are installed in `.venv/` when the project is generated. To reinstall them:
+```bash
+POETRY_VIRTUALENVS_IN_PROJECT=true poetry install
+```
 
 Activate the environment to develop:
 ```bash
@@ -80,6 +100,33 @@ This starts [RustFS](https://github.com/rustfs/rustfs), an open-source S3-compat
 - Web console: http://localhost:9001/rustfs/console/ (log in with `S3_ACCESS_KEY` / `S3_SECRET_KEY`)
 
 The buckets listed in `BUCKETS` (space-separated) are created automatically at startup.
+
+### Run the pipelines
+
+```bash
+.venv/bin/python -m {{ cookiecutter.project_slug }}          # bronze -> silver -> gold (RustFS must be running)
+.venv/bin/python -m {{ cookiecutter.project_slug }}.silver   # a single layer
+.venv/bin/pytest tests/unit tests/integration   # unit + integration tests (no Docker needed)
+.venv/bin/pytest tests/data_quality             # data quality tests on the produced tables
+.venv/bin/pre-commit run --all-files            # ruff lint + format
+```
+
+### Working with Claude Code
+
+Running `claude` in the project starts the **project-manager** agent (set in `.claude/settings.json`), your only point of contact with a team of AI agents:
+
+| Agent | Role |
+|---|---|
+| `project-manager` | Frames the need with you, writes the spec, coordinates the team, asks you the questions the team can't settle, presents the milestones. |
+| `data-architect` | Designs the model, writes the data contracts and ADRs, reviews code conformity. |
+| `data-engineer` | Implements the pipelines from the design and the contracts. |
+| `qa-analyst` | Tests code and data independently, against the spec and the contracts. |
+
+Workflow: kickoff -> spec -> design -> **J1** (you approve the scope) -> build and tests in parallel -> review and fix loop -> **J2** (you approve the delivery). Small changes take a short track without J1. Every decision is logged in `docs/decisions.md`.
+
+Agents never commit or merge: the J2 dossier proposes commit messages, and you commit and merge.
+
+To start a session without the project-manager, use `claude --agent <other-agent>` or remove the `agent` key from `.claude/settings.json`.
 
 ## 🙏 Credits
 
