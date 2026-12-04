@@ -18,10 +18,12 @@ description: Templates and modeling rules for the data architect, covering the t
 - **Incremental processing** (watermark) in silver: only when a full read of bronze becomes slow. Otherwise, merge the full bronze read: it's idempotent and simple.
 - Look at real samples before deciding keys: check that candidate keys are unique and non-null in the data, and write down what you checked.
 
-## Design: `docs/architecture/<SPEC-ID>-design.md`
+## Design: `docs/architecture/<spec-id>-design.md`
+
+`<spec-id>` is the number of the spec work package in OpenProject, e.g. `docs/architecture/123-design.md`.
 
 ```markdown
-# SPEC-NNN — Design
+# #<spec-id> <spec title> — Design
 
 ## Flow
 <Diagram in text: source -> bronze.x -> silver.y -> gold.z>

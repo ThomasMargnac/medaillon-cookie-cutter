@@ -1,6 +1,6 @@
 ---
 name: conformity-review
-description: Checklist for the data architect's conformity review of pipeline code against the design, the data contracts and the medallion conventions, written to docs/architecture/<TASK-ID>-review.md. Use when reviewing implemented code or arbitrating a technical disagreement.
+description: Checklist for the data architect's conformity review of pipeline code against the design, the data contracts and the medallion conventions, posted as a comment on the OpenProject task work package. Use when reviewing implemented code or arbitrating a technical disagreement.
 ---
 
 # Conformity review
@@ -46,20 +46,22 @@ Every finding needs a `file:line`, the contract or design reference it violates,
 
 Abstractions, base classes, frameworks, performance work on tables that rebuild in seconds, or anything beyond the design.
 
-## Report: `docs/architecture/<TASK-ID>-review.md`
+## Report: comment on the task work package
+
+Post it on the work package named in your brief. For a re-review, post a new comment with the iteration number.
 
 ```markdown
-# <TASK-ID> — Conformity review
+**[data-architect] Conformity review — iteration N**
 
 Verdict: conform | not conform
 
-## Non-conformities
+### Non-conformities
 - `src/.../silver/shop_orders.py:42`: <problem>. Violates <contract/design ref>. Scenario: <input -> wrong result>. Fix: <one line>.
 
-## Should fix
+### Should fix
 - ...
 
-## Contract or design gaps found
+### Contract or design gaps found
 <Cases the documents don't cover. These become NEEDS_INPUT questions.>
 ```
 

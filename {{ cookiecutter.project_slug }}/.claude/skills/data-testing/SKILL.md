@@ -74,32 +74,36 @@ pytest exits with code 5 when it collects no tests (e.g. an empty `tests/data_qu
 
 During the build phase, the code may not exist yet. List the tests that can't import or fail, and that's expected. Don't weaken a test to make it pass.
 
-## QA report: `docs/qa/<SPEC-ID>-report.md`
+## QA report: comment on the task work package
+
+Post it on the work package named in your brief. Each iteration is a new comment: never edit a past report.
 
 ```markdown
-# SPEC-NNN — QA report (iteration N)
+**[qa-analyst] QA report — iteration N**
 
-## Scope
+### Scope
 <Tables, modules and spec version tested.>
 
-## Tests run
+### Tests run
 | Level | Passed | Failed | Skipped |
 |---|---|---|---|
 
-## Coverage
+### Coverage
 | Requirement | Tests |
 |---|---|
 | AC-1 | test_... |
 | QR-2 (silver.shop_orders) | test_... |
 
-## Defects
+### Defects
 | ID | Severity | Description | Reproduction | Code defect or contract ambiguity? |
 |---|---|---|---|---|
-| BUG-001 | major | Duplicate order_id in silver | `pytest tests/data_quality/silver/test_shop_orders.py::test_..._key_unique` | Code |
+| DEF-1 | major | Duplicate order_id in silver | `pytest tests/data_quality/silver/test_shop_orders.py::test_..._key_unique` | Code |
 
-## Verdict
+### Verdict
 Ready | Not ready — <why>
 ```
+
+`DEF-n` IDs are local to the report. The project-manager turns the defects into Bug work packages. In a re-test, refer to a defect by its Bug work package (`#<id>`) when one exists.
 
 Severities:
 - **blocking**: wrong or lost data in a gold output, a non-idempotent run, a crash;

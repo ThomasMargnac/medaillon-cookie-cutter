@@ -22,13 +22,8 @@ Author: {{ cookiecutter.author }}
 │   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
 │       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
 ├─ data/                     <- Local landing zone for raw source files: data/landing/<source>/ (not versioned).
-├─ docs/                     <- Team documents.
-│   ├─ backlog.md / decisions.md / project-log.md   <- Tasks, decision log and project log (project-manager).
-│   ├─ specs/                           <- Functional specs.
-│   ├─ milestones/                      <- J1 (scope) and J2 (delivery) dossiers.
-│   ├─ architecture/                    <- Designs, data contracts (contracts/), ADRs (adr/) and conformity reviews.
-│   ├─ implementation/                  <- Implementation notes.
-│   └─ qa/                              <- QA reports.
+├─ docs/                     <- Versioned team documents (tracking lives in OpenProject).
+│   └─ architecture/                    <- Designs, data contracts (contracts/) and ADRs (adr/).
 ├─ src/                      <- Main source code directory containing the data pipeline logic.
 │   ├─ __main__.py                      <- Runs the whole pipeline: `python -m <package>` (bronze -> silver -> gold).
 │   ├─ bronze/                          <- Bronze layer: raw data ingestion. `__main__.py` lists the tables to run.
@@ -122,9 +117,20 @@ Running `claude` in the project starts the **project-manager** agent (set in `.c
 | `data-engineer` | Implements the pipelines from the design and the contracts. |
 | `qa-analyst` | Tests code and data independently, against the spec and the contracts. |
 
-Workflow: kickoff -> spec -> design -> **J1** (you approve the scope) -> build and tests in parallel -> review and fix loop -> **J2** (you approve the delivery). Small changes take a short track without J1. Every decision is logged in `docs/decisions.md`.
+Workflow: kickoff -> spec -> design -> **J1** (you approve the scope) -> build and tests in parallel -> review and fix loop -> **J2** (you approve the delivery). Small changes take a short track without J1.
 
 Agents never commit or merge: the J2 dossier proposes commit messages, and you commit and merge.
+
+#### OpenProject
+
+Work is tracked in OpenProject, project `{{ cookiecutter.openproject_project }}`. You create a ticket (work package) for each need, then ask the project-manager to take it (`take #123`) or to pick up new tickets. The team works in the ticket:
+
+- the project-manager writes the spec in the ticket's description (below your text), creates the child tasks and bugs, and keeps their statuses up to date;
+- kickoff notes, decisions, the J1/J2 dossiers, implementation notes, conformity reviews and QA reports are posted as comments, each starting with `**[<agent>] <kind>**`.
+
+Only the architecture (designs, data contracts, ADRs) is versioned in `docs/architecture/`.
+
+The agents use the OpenProject MCP server, which must be registered in Claude Code under the name `openproject`, with its URL and API token passed through environment variables (never committed). The default status mapping (New, In progress, In testing, Closed, On hold) is in `CLAUDE.md`: adjust it if your OpenProject workflow uses other statuses.
 
 To start a session without the project-manager, use `claude --agent <other-agent>` or remove the `agent` key from `.claude/settings.json`.
 
