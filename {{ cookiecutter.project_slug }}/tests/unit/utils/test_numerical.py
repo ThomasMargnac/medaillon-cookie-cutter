@@ -48,7 +48,10 @@ def test_parse_european_decimal_columns_multi(df):
 )
 def test_parse_european_decimal_columns_with_none(df):
     result = parse_european_decimal_columns(df, {"price": pl.Float32()})
-    assert result["price"].to_list() == pytest.approx([1.23, None], rel=1e-6)
+    values = result["price"].to_list()
+    # pytest.approx cannot hold None: compare the value and the null separately.
+    assert values[0] == pytest.approx(1.23, rel=1e-6)
+    assert values[1] is None
 
 
 @pytest.mark.parametrize(
@@ -56,9 +59,7 @@ def test_parse_european_decimal_columns_with_none(df):
     argvalues=[lazy_fixture("df_european_decimal_simple")],
 )
 def test_parse_european_decimal_columns_wrong_column(df):
-    with pytest.raises(
-        ValueError, match="Columns not found in dataframe"
-    ):
+    with pytest.raises(ValueError, match="Columns not found in dataframe"):
         parse_european_decimal_columns(df, {"Wrong column": pl.Float32()})
 
 
