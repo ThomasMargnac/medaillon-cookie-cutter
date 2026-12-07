@@ -1,8 +1,9 @@
 # Folders
 .venv/
 __pycache__/
-.pytest_cache/
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
 
 # Files
 *.env
