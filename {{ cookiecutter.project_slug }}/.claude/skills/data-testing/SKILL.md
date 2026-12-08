@@ -7,6 +7,16 @@ description: How the QA analyst tests a medallion project with pytest and Polars
 
 Tests are written **from the spec and the data contracts, not from the code**. A test whose expected value was read off the implementation proves nothing.
 
+## Test first
+
+Tests are the red step of Test Driven Development (see "Code quality rules" in `CLAUDE.md`): you write them **before** the data-engineer writes the code, from the signatures in the design.
+
+1. Write the tests for a module from its contract and the acceptance criteria.
+2. Run them. Each one must fail **for the right reason**: `ModuleNotFoundError` / `ImportError` because the module doesn't exist yet, or an assertion on the expected value. A test that fails on its own error (typo, broken fixture, wrong signature compared with the design) is fixed now. A test that already passes before the code exists tests nothing: rewrite it.
+3. List the failing tests in your report: they are the data-engineer's target. The data-engineer never changes them.
+
+Every defect you report later also gets its reproduction test first: it fails until the fix, then stays in the suite as a regression test.
+
 ## Traceability
 
 Every acceptance criterion (`AC-n` in the spec) and every quality rule (`QR-n` in a contract) gets at least one test. Put the ID in the test name or docstring so the QA report can map them:
@@ -66,13 +76,21 @@ Never write to `s3://` from a test.
 ## Running
 
 ```bash
-.venv/bin/pytest tests/unit tests/integration   # unit + integration
+.venv/bin/pytest tests/unit tests/integration --cov   # unit + integration, with coverage (fails under 80 %)
 .venv/bin/pytest tests/data_quality             # data quality (after `python -m {{ cookiecutter.project_slug }}`, RustFS running)
 ```
 
 pytest exits with code 5 when it collects no tests (e.g. an empty `tests/data_quality/` on a new project). That isn't a failure.
 
 During the build phase, the code may not exist yet. List the tests that can't import or fail, and that's expected. Don't weaken a test to make it pass.
+
+Test code passes `.venv/bin/pre-commit run --all-files` like the rest: ruff, mypy (annotations optional in `tests/`, but the bodies are type-checked) and gitleaks. Use `logging` or assertions, never `print`. Fixtures contain no secret and no real personal data.
+
+## Coverage
+
+- In the test phase, always run with `--cov`. The terminal report lists the coverage of `src/` per file, with the `Missing` lines; the run fails under 80 % (`pyproject.toml`, `[tool.coverage.report]`).
+- Under the threshold, or a contract rule in a `Missing` line: write the missing test from the contract. If the uncovered code isn't described by any document, it's either a contract gap or dead code: report it as a defect, don't write a test from the code.
+- Never write a test whose only purpose is to execute lines: every test asserts a behaviour from a document. Never lower the threshold or add `# pragma: no cover`.
 
 ## QA report: comment on the task work package
 
@@ -88,7 +106,10 @@ Post it on the work package named in your brief. Each iteration is a new comment
 | Level | Passed | Failed | Skipped |
 |---|---|---|---|
 
-### Coverage
+### Code coverage
+`src/` coverage: NN % (threshold 80 %). Files under the threshold: ...
+
+### Requirements coverage
 | Requirement | Tests |
 |---|---|
 | AC-1 | test_... |
@@ -106,6 +127,6 @@ Ready | Not ready — <why>
 `DEF-n` IDs are local to the report. The project-manager turns the defects into Bug work packages. In a re-test, refer to a defect by its Bug work package (`#<id>`) when one exists.
 
 Severities:
-- **blocking**: wrong or lost data in a gold output, a non-idempotent run, a crash;
-- **major**: a contract rule violated, an acceptance criterion not met;
+- **blocking**: wrong or lost data in a gold output, a non-idempotent run, a crash, a regression (a test that passed before now fails), a secret found by gitleaks;
+- **major**: a contract rule violated, an acceptance criterion not met, coverage under 80 %, a mypy error in `src/`;
 - **minor**: cosmetic, a log or a message, no effect on the data.

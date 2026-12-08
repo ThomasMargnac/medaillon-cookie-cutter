@@ -60,9 +60,45 @@ The first bronze table that needs this moves it to `utils/load.py` with tests.
 ## REST APIs
 
 - **Client**: the stdlib `urllib.request` is enough for JSON APIs. A dedicated HTTP library is a new dependency: it goes through the design and the user's approval.
-- **Secrets**: API keys come from environment variables (add them to `template.env`). Never log them or write them in `_source`.
+- **Secrets**: API keys come from environment variables, read in `utils/config.py` (add the name to `.env.example`, without its value). Never log them or write them in `_source`.
 - **Timeouts** on every request (e.g. 30 s).
-- **Retries** with exponential backoff on network errors, 429 and 5xx (3 to 5 attempts). Honour `Retry-After`. Never retry other 4xx errors: fail with the response body.
+- **Retries** with exponential backoff on network errors, 429 and 5xx (3 to 5 attempts). Honour `Retry-After`. Never retry other 4xx errors: fail with the response body. Pattern (`try` / `except` / `else`, see "Code quality rules" in `CLAUDE.md`):
+  ```python
+  import json
+  import time
+  import urllib.error
+  import urllib.request
+
+  MAX_ATTEMPTS = 4
+  RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+  def fetch_json(url: str, headers: dict[str, str]) -> object:
+      """<numpy docstring, see CLAUDE.md>"""
+      for attempt in range(1, MAX_ATTEMPTS + 1):
+          request = urllib.request.Request(url, headers=headers)
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  body = response.read()
+          except urllib.error.HTTPError as exc:
+              if exc.code not in RETRYABLE_STATUS or attempt == MAX_ATTEMPTS:
+                  logger.error("GET %s failed with HTTP %d: %s", url, exc.code, exc.read()[:500])
+                  raise
+              retry_after = exc.headers.get("Retry-After", "")
+              delay = int(retry_after) if retry_after.isdigit() else 2**attempt
+              logger.warning("GET %s returned HTTP %d, retry %d/%d in %ds", url, exc.code, attempt, MAX_ATTEMPTS, delay)
+          except (urllib.error.URLError, TimeoutError) as exc:
+              if attempt == MAX_ATTEMPTS:
+                  logger.error("GET %s failed after %d attempts: %s", url, attempt, exc)
+                  raise
+              delay = 2**attempt
+              logger.warning("GET %s failed (%s), retry %d/%d in %ds", url, exc, attempt, MAX_ATTEMPTS, delay)
+          else:
+              return json.loads(body)
+          time.sleep(delay)
+      raise AssertionError("unreachable")
+  ```
+  Log the URL without its credentials: an API key passed in the query string goes in a header instead.
 - **Pagination**: follow the API's scheme (page/offset, cursor, `next` link) until exhausted. Guard against infinite loops with a max-page limit that fails loudly.
 - **Rate limits and quotas**: respect them. A paid or quota-limited API beyond sampling is a guardrail: stop and ask.
 - **Extraction window**: for incremental APIs (`updated_since`), the window bounds are part of `_batch_id`. Store the last successful bound in the bronze table (`max` of a column) rather than in a side file.

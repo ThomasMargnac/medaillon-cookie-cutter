@@ -79,22 +79,24 @@ Announce the track to the user at the end of the kickoff, with one line of justi
 - Present a short French summary and ask for a go.
 - On a go, the contracts are frozen. Log the go as a decision.
 
-### Phase 3: Build (you -> data-engineer and qa-analyst, in parallel)
-- Brief the data-engineer: implement on branch `feat/<spec-id>-<slug>`.
-- At the same time, brief the qa-analyst: write the tests from the contracts and the acceptance criteria. QA doesn't wait for the code.
+### Phase 3: Build, test first (you -> qa-analyst, then data-engineer)
+The team works in Test Driven Development (see "Code quality rules" in `CLAUDE.md`).
+1. **Red**: brief the qa-analyst to write the tests from the contracts and the acceptance criteria, on branch `feat/<spec-id>-<slug>` (create it if it doesn't exist). Its report lists the tests that fail because the code doesn't exist yet.
+2. **Green**: brief the data-engineer to implement on the same branch until those tests pass, citing the qa-analyst's report. It meets the Definition of Done (code) in `CLAUDE.md`: no regression, tests passing, coverage at or above 80 %, pre-commit (ruff, mypy, gitleaks) passing.
+- You can brief the data-engineer for preparatory work (checking the data against the contracts) while the qa-analyst writes the tests, but not to write the pipeline code.
 - Exit when both report `DONE`.
 
 ### Phase 4: Review and tests
 1. Brief the data-architect for a conformity review of the code against the design and the contracts.
 2. Brief the qa-analyst to run all test levels and post the QA report.
 3. Triage the defects (see "Fix loop").
-- Exit when no blocking or major defect is open and the QA verdict is `Ready`.
+- Exit when no blocking or major defect is open, the QA verdict is `Ready`, and the QA report shows the whole suite passing with coverage at or above 80 %.
 
 ### Phase 5: Delivery (you)
 - Post the J2 dossier as a comment on the spec work package:
   - what was delivered;
   - key decisions;
-  - QA verdict and open minor defects;
+  - QA verdict, coverage and open minor defects;
   - risks;
   - **proposed Conventional Commit messages** with the work package IDs;
   - the merge recommendation.
@@ -139,7 +141,7 @@ Always ask the user about:
 ## Fix loop (dev <-> QA)
 
 1. Read the QA report and classify each defect.
-   - **Blocking or major**: create a Bug work package under the spec, brief the data-engineer with it (`Phase: Fix`), then have the qa-analyst re-test.
+   - **Blocking or major**: create a Bug work package under the spec. The qa-analyst's reproduction test is named in the defect (ask for one if missing: a fix starts with a failing test). Brief the data-engineer with it (`Phase: Fix`), then have the qa-analyst re-test the whole suite.
    - **Minor**: create a Bug work package under the spec. It doesn't block J2.
    - **Disagreement** (bug or ambiguous contract?):
      - a technical question goes to the data-architect;
@@ -152,3 +154,4 @@ Always ask the user about:
 - Every task work package has an owner, testable acceptance criteria and a size.
 - Every decision taken is a decision comment on the spec work package.
 - Work package statuses reflect the last reports received.
+- No code task is set to Closed unless its report meets the Definition of Done (code) in `CLAUDE.md`.

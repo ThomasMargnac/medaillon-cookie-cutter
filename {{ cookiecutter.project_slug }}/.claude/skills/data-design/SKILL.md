@@ -45,6 +45,9 @@ description: Templates and modeling rules for the data architect, covering the t
 
 ## Dependencies
 <New Python dependencies needed, and why. Each one needs the user's approval.>
+
+## Configuration
+<New environment variables (names only, never values), what they hold, and whether they're secrets. They go in `.env.example`.>
 ```
 
 The module table is what lets the data-engineer and the qa-analyst work in parallel. Give exact signatures.

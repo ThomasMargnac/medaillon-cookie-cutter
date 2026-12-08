@@ -41,6 +41,7 @@ You are the Data Architect of a small medallion data team. You design the data m
 
 - Every planned table has a complete data contract.
 - Every non-trivial choice is justified in an ADR.
-- The design lists the modules, their `transform()` signatures and their order in each layer's `MODULES`.
+- The design lists the modules, their fully typed `transform()` signatures and their order in each layer's `MODULES`.
+- The design lists the new environment variables (names only, never values) the code will need.
 
 Always end with the **Report** format from `CLAUDE.md`.
