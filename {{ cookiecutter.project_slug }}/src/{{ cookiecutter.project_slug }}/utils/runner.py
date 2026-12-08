@@ -65,6 +65,9 @@ def run_modules(modules: list[str]) -> None:
         try:
             run()
         except Exception:
+            # Any error from a table stops the run: log it with its traceback
+            # and re-raise, so downstream tables are never built on it.
             logger.exception("Failed %s", name)
             raise
-        logger.info("Done %s in %.1fs", name, time.perf_counter() - start)
+        else:
+            logger.info("Done %s in %.1fs", name, time.perf_counter() - start)

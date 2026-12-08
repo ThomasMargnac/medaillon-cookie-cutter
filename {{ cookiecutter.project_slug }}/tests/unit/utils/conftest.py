@@ -121,6 +121,7 @@ def df_european_decimal_wrong_value():
 Fixtures for the `cast_to_schema` function.
 """
 
+
 @pytest.fixture()
 def expected_schema_cast_to_schema():
     return pl.Schema(

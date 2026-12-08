@@ -1,4 +1,8 @@
+import logging
+
 import polars as pl
+
+logger = logging.getLogger(__name__)
 
 
 def parse_european_decimal_columns(
@@ -36,11 +40,15 @@ def parse_european_decimal_columns(
         raise ValueError(f"Columns not found in dataframe: {sorted(missing)}")
 
     expressions = [
-        pl.col(col).str.replace(",", ".").cast(dtype)
-        for col, dtype in columns.items()
+        pl.col(col).str.replace(",", ".").cast(dtype) for col, dtype in columns.items()
     ]
 
     try:
-        return df.with_columns(expressions)
-    except Exception as exc:
-        raise ValueError("Failed to parse one or more European decimal columns") from exc
+        result = df.with_columns(expressions)
+    except pl.exceptions.PolarsError as exc:
+        logger.error("Failed to parse decimal columns %s: %s", sorted(columns), exc)
+        raise ValueError(
+            "Failed to parse one or more European decimal columns"
+        ) from exc
+    else:
+        return result

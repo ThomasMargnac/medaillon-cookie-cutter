@@ -4,8 +4,18 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+htmlcov/
+data/
 
 # Files
-*.env
-.pre-commit-config.yaml
+.coverage
+.coverage.*
+coverage.xml
 .DS_Store
+
+# Secrets: only the example file is versioned
+.env
+.env.*
+*.env
+!.env.example

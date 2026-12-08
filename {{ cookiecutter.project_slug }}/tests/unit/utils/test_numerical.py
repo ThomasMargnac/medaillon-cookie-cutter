@@ -35,8 +35,8 @@ def test_parse_european_decimal_columns_multi(df):
     result = parse_european_decimal_columns(
         df,
         {
-            "price": pl.Float64,
-            "tax": pl.Float64,
+            "price": pl.Float64(),
+            "tax": pl.Float64(),
         },
     )
     assert result.row(0) == pytest.approx((1.23, 0.20), rel=1e-6)

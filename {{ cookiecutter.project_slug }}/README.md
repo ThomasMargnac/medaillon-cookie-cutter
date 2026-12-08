@@ -14,8 +14,9 @@ Author: {{ cookiecutter.author }}
 │   ├─ agents/                          <- project-manager (main agent), data-architect, data-engineer, qa-analyst.
 │   ├─ settings.json                    <- Makes project-manager the default agent of Claude Code sessions.
 │   └─ skills/                          <- Document templates, layer conventions, testing and review checklists.
-├─ .gitignore                <- Specifies files and directories ignored by Git.
-├─ .pre-commit-config.yaml   <- Configuration for pre-commit hooks to enforce code style.
+├─ .env.example              <- Lists the environment variables the project expects, without values. Copy it to `.env`.
+├─ .gitignore                <- Specifies files and directories ignored by Git (including `.env`).
+├─ .pre-commit-config.yaml   <- pre-commit hooks: ruff (lint + format), mypy (types), gitleaks (secrets), commitizen (commit messages).
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
 ├─ CLAUDE.md                 <- Conventions, team protocol and guardrails shared by all agents.
 ├─ config/                   <- Contains configuration files used by the project.
@@ -37,9 +38,8 @@ Author: {{ cookiecutter.author }}
 │   └─ data_quality/                    <- Checks on the real tables (read-only, needs RustFS).
 ├─ docker-compose.yaml       <- Docker Compose file for orchestrating local services.
 ├─ poetry.lock               <- Lock file ensuring dependency version consistency.
-├─ pyproject.toml            <- Project metadata and dependencies configuration.
-├─ README.md                 <- Main documentation file describing setup, usage, and project context.
-└─ template.env              <- Example environment file (.env) to define environment variables and secrets.
+├─ pyproject.toml            <- Project metadata, dependencies, and ruff, mypy, pytest and coverage settings.
+└─ README.md                 <- Main documentation file describing setup, usage, and project context.
 ```
 
 ## 🚀 Usage
@@ -59,12 +59,14 @@ source .venv/bin/activate   # On Linux/Mac
 
 ### Environment variables
 
-Before running the project, configure your environment variables. An example file is provided as `template.env`.
-1. Copy the template file:
+Before running the project, configure your environment variables. `.env.example` lists them, without values.
+1. Copy the example file:
 ```bash
-cp template.env .env
+cp .env.example .env
 ```
-2. Edit `.env` with your own configuration values.
+2. Edit `.env` with your own configuration values. `.env` is git-ignored: never commit it, and never put a value in `.env.example` (gitleaks blocks commits that contain secrets).
+
+The code loads `.env` when `ENV=dev` (the default), and Docker Compose reads it automatically. When you add a variable, add its name to `.env.example` and describe it below.
 
 | Variable          | Description                                                                                                   | Example                |
 |-------------------|---------------------------------------------------------------------------------------------------------------|------------------------|
@@ -87,7 +89,7 @@ cp template.env .env
 
 You can run the project with Docker Compose:
 ```bash
-docker compose --env-file <path_to_env_file> up
+docker compose up   # reads .env; use --env-file <path> for another file
 ```
 
 This starts [RustFS](https://github.com/rustfs/rustfs), an open-source S3-compatible object storage:
@@ -101,10 +103,28 @@ The buckets listed in `BUCKETS` (space-separated) are created automatically at s
 ```bash
 .venv/bin/python -m {{ cookiecutter.project_slug }}          # bronze -> silver -> gold (RustFS must be running)
 .venv/bin/python -m {{ cookiecutter.project_slug }}.silver   # a single layer
-.venv/bin/pytest tests/unit tests/integration   # unit + integration tests (no Docker needed)
+.venv/bin/pytest tests/unit tests/integration --cov   # unit + integration tests with coverage (no Docker needed)
 .venv/bin/pytest tests/data_quality             # data quality tests on the produced tables
-.venv/bin/pre-commit run --all-files            # ruff lint + format
+.venv/bin/pre-commit run --all-files            # ruff lint + format, mypy, gitleaks
 ```
+
+### Code quality
+
+The rules followed by the code and by the agents (error handling, logging only, types, test-driven development, coverage, secrets) and the Definition of Done are in `CLAUDE.md` ("Code quality rules"). Tools enforce what they can:
+
+| Check | Tool | When |
+|---|---|---|
+| Lint (no `print`, no silenced errors, docstrings...) and format | ruff | pre-commit |
+| Types | mypy (`strict` on `src/`) | pre-commit |
+| Secrets | gitleaks | pre-commit |
+| Commit messages (Conventional Commits) | commitizen | commit-msg |
+| Coverage of `src/` at or above 80 % | pytest-cov | `pytest --cov` |
+
+> **macOS with the python.org installer**: the first pre-commit run downloads Go to build gitleaks, and can fail with `CERTIFICATE_VERIFY_FAILED`. That Python doesn't use the macOS certificates by default. Install them once, adjusting the version to yours, then run pre-commit again:
+>
+> ```bash
+> "/Applications/Python 3.13/Install Certificates.command"
+> ```
 
 ### Working with Claude Code
 

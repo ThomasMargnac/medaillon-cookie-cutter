@@ -87,7 +87,12 @@ These tests ensure that:
 
 @pytest.mark.parametrize(
     argnames="df, schema",
-    argvalues=[(lazy_fixture("df_validate_columns_expected_columns"), lazy_fixture("expected_schema_validate_columns"))],
+    argvalues=[
+        (
+            lazy_fixture("df_validate_columns_expected_columns"),
+            lazy_fixture("expected_schema_validate_columns"),
+        )
+    ],
 )
 def test_validate_columns(df, schema):
     validate_columns(df, schema)
@@ -96,8 +101,14 @@ def test_validate_columns(df, schema):
 @pytest.mark.parametrize(
     argnames="df, schema",
     argvalues=[
-        (lazy_fixture("df_validate_columns_missing_columns"), lazy_fixture("expected_schema_validate_columns")),
-        (lazy_fixture("df_validate_columns_extra_columns"), lazy_fixture("expected_schema_validate_columns")),
+        (
+            lazy_fixture("df_validate_columns_missing_columns"),
+            lazy_fixture("expected_schema_validate_columns"),
+        ),
+        (
+            lazy_fixture("df_validate_columns_extra_columns"),
+            lazy_fixture("expected_schema_validate_columns"),
+        ),
     ],
 )
 def test_validate_columns_missing_or_extra(df, schema):
@@ -115,7 +126,12 @@ These tests ensure that:
 
 @pytest.mark.parametrize(
     argnames="df, schema",
-    argvalues=[(lazy_fixture("df_cast_to_schema_expected_columns"), lazy_fixture("expected_schema_cast_to_schema"))],
+    argvalues=[
+        (
+            lazy_fixture("df_cast_to_schema_expected_columns"),
+            lazy_fixture("expected_schema_cast_to_schema"),
+        )
+    ],
 )
 def test_cast_to_schema(df, schema):
     casted_df = cast_to_schema(df, schema)

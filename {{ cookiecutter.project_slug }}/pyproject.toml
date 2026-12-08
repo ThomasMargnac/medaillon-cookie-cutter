@@ -15,9 +15,62 @@ dependencies = [
     "polars>=1.36.1",
     "pyarrow>=23.0.0",
     "pytest>=9.0.2",
-    "pytest-lazy-fixtures>=1.4.0"
+    "pytest-lazy-fixtures>=1.4.0",
+    "pytest-cov>=7.1.0",
+    "mypy>=2.4.1"
 ]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.ruff.lint]
+# See "Code quality rules" and "Docstrings" in CLAUDE.md.
+extend-select = [
+    "D", "D417",  # numpy docstrings, plus every parameter documented (D417)
+    "T20",        # no print(): use logging
+    "BLE",        # no blind `except Exception` unless re-raised or logged
+    "S110",       # no `except: pass` (error silenced)
+    "TRY300",     # code that runs when the try succeeded goes in `else`
+    "ANN401",     # no `Any` in signatures (noqa with a reason if needed)
+    "PGH003",     # `# type: ignore` must name the error code
+]
+# Module and package docstrings are not required, only function ones.
+ignore = ["D100", "D104"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+# Test docstrings name the AC-n / QR-n they cover instead (data-testing skill).
+"tests/**" = ["D"]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["src", "tests"]
+strict = true
+# A `# type: ignore` must name its error code, and is reported if useless.
+enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+# Test functions and fixtures don't need annotations (their bodies are still
+# checked).
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+# Entry points only list modules and call run_modules().
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+# Applied when pytest runs with --cov (see "Commands" in CLAUDE.md).
+fail_under = 80
+show_missing = true
+skip_covered = true

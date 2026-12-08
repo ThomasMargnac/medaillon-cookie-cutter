@@ -29,7 +29,7 @@ def fake_modules(monkeypatch):
                 if fail:
                     raise RuntimeError(f"{name} failed")
 
-            module.run = run
+            setattr(module, "run", run)  # ModuleType has no declared attributes
         monkeypatch.setitem(sys.modules, name, module)
         return name
 
