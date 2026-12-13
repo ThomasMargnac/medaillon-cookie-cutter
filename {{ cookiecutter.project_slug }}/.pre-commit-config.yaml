@@ -3,11 +3,26 @@ repos:
   # Ruff version.
   rev: v0.14.1
   hooks:
-    # Run the linter.
+    # Run the linter (rules in pyproject.toml: docstrings, no print, no blind except, ...).
     - id: ruff-check
       args: [ --fix ]
     # Run the formatter.
     - id: ruff-format
+- repo: local
+  hooks:
+    # Static type checking with the project's own mypy, so it sees the installed
+    # dependencies (polars, deltalake). Settings in pyproject.toml ([tool.mypy]).
+    - id: mypy
+      name: mypy
+      entry: .venv/bin/mypy
+      language: system
+      types: [python]
+      pass_filenames: false
+- repo: https://github.com/gitleaks/gitleaks
+  rev: v8.30.1
+  hooks:
+    # Block any commit that contains a secret (token, password, API key).
+    - id: gitleaks
 - repo: https://github.com/commitizen-tools/commitizen
   rev: v4.9.1
   hooks:

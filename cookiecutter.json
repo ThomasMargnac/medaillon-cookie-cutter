@@ -1,5 +1,6 @@
 {
   "project_name": "Placeholder Name",
   "project_slug": "{{ cookiecutter.project_name.lower().replace(' ', '_') }}",
-  "author": "Anonymous"
+  "author": "Anonymous",
+  "openproject_project": "{{ cookiecutter.project_slug.replace('_', '-') }}"
 }

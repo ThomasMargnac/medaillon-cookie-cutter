@@ -1,0 +1,35 @@
+{
+  "agent": "project-manager",
+  "permissions": {
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(git push --no-verify:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit -n:*)",
+      "Bash(git merge:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git branch -D:*)",
+      "Bash(docker compose down -v:*)",
+      "Bash(docker compose down --volumes:*)",
+      "Bash(docker-compose down -v:*)",
+      "Bash(docker-compose down --volumes:*)",
+      "Bash(docker volume rm:*)",
+      "Bash(docker volume prune:*)",
+      "Bash(docker system prune:*)",
+      "Bash(cat .env:*)",
+      "Read(./.env)",
+      "Edit(./.env)",
+      "Edit(./data/landing/**)"
+    ],
+    "ask": [
+      "Bash(poetry add:*)",
+      "Bash(poetry remove:*)",
+      "Edit(./pyproject.toml)",
+      "Edit(./.pre-commit-config.yaml)"
+    ]
+  }
+}

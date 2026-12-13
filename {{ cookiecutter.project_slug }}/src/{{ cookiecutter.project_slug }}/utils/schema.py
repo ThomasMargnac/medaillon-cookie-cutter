@@ -1,5 +1,9 @@
-import polars as pl
+import logging
 from datetime import datetime
+
+import polars as pl
+
+logger = logging.getLogger(__name__)
 
 
 def validate_columns(
@@ -106,9 +110,12 @@ def cast_to_schema(
     ]
 
     try:
-        return df.select(expressions)
-    except Exception as exc:
+        result = df.select(expressions)
+    except pl.exceptions.PolarsError as exc:
+        logger.error("Failed to cast columns %s: %s", schema.names(), exc)
         raise ValueError("Failed to cast dataframe to expected schema.") from exc
+    else:
+        return result
 
 
 def add_timestamp_column(

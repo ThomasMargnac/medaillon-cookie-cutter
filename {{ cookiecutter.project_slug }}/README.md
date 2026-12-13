@@ -10,30 +10,45 @@ Author: {{ cookiecutter.author }}
 ## 📁 Project structure
 
 ```
-├─ .gitignore                <- Specifies files and directories ignored by Git.
-├─ .pre-commit-config.yaml   <- Configuration for pre-commit hooks to enforce code style.
+├─ .claude/                  <- Claude Code team of agents for this project.
+│   ├─ agents/                          <- project-manager (main agent), data-architect, data-engineer, qa-analyst.
+│   ├─ settings.json                    <- Makes project-manager the default agent of Claude Code sessions.
+│   └─ skills/                          <- Document templates, layer conventions, testing and review checklists.
+├─ .env.example              <- Lists the environment variables the project expects, without values. Copy it to `.env`.
+├─ .gitignore                <- Specifies files and directories ignored by Git (including `.env`).
+├─ .pre-commit-config.yaml   <- pre-commit hooks: ruff (lint + format), mypy (types), gitleaks (secrets), commitizen (commit messages).
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
+├─ CLAUDE.md                 <- Conventions, team protocol and stop cases shared by all agents.
 ├─ config/                   <- Contains configuration files used by the project.
 │   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
 │       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
-├─ docs/                     <- Documentation related to the project.
+├─ data/                     <- Local landing zone for raw source files: data/landing/<source>/ (not versioned).
+├─ docs/                     <- Versioned team documents (tracking lives in OpenProject).
+│   └─ architecture/                    <- Designs, data contracts (contracts/) and ADRs (adr/).
 ├─ src/                      <- Main source code directory containing the data pipeline logic.
-│   ├─ bronze/                          <- Bronze layer: raw data ingestion.
-│   ├─ silver/                          <- Silver layer: standardized and cleaned data transformations.
-│   ├─ gold/                            <- Gold layer: curated and enriched data ready for analytics or exposure.
+│   ├─ __main__.py                      <- Runs the whole pipeline: `python -m <package>` (bronze -> silver -> gold).
+│   ├─ bronze/                          <- Bronze layer: raw data ingestion. `__main__.py` lists the tables to run.
+│   ├─ silver/                          <- Silver layer: cleaned, typed, deduplicated data (+ rejected rows).
+│   ├─ gold/                            <- Gold layer: business-ready, usage-oriented tables.
 │   └─ utils/                           <- Utility modules and helper functions reused across layers.
 ├─ tests/                    <- All test suites for the project.
-│   ├─ integration/                     <- Integration tests verifying that components work together.
-│   └─ unit/                            <- Unit tests for individual functions or classes.
+│   ├─ fixtures/                        <- Small anonymized sample files.
+│   ├─ unit/                            <- Unit tests of transformations.
+│   ├─ integration/                     <- Pipeline chains on fixtures, Delta tables in a temporary directory.
+│   └─ data_quality/                    <- Checks on the real tables (read-only, needs RustFS).
 ├─ docker-compose.yaml       <- Docker Compose file for orchestrating local services.
 ├─ poetry.lock               <- Lock file ensuring dependency version consistency.
-├─ pyproject.toml            <- Project metadata and dependencies configuration.
-├─ README.md                 <- Main documentation file describing setup, usage, and project context.
-└─ template.env              <- Example environment file (.env) to define environment variables and secrets.
+├─ pyproject.toml            <- Project metadata, dependencies, and ruff, mypy, pytest and coverage settings.
+└─ README.md                 <- Main documentation file describing setup, usage, and project context.
 ```
 
 ## 🚀 Usage
 ### Virtual environment
+
+Dependencies are installed in `.venv/` when the project is generated. To reinstall them:
+```bash
+POETRY_VIRTUALENVS_IN_PROJECT=true poetry install
+```
 
 Activate the environment to develop:
 ```bash
@@ -44,12 +59,14 @@ source .venv/bin/activate   # On Linux/Mac
 
 ### Environment variables
 
-Before running the project, configure your environment variables. An example file is provided as `template.env`.
-1. Copy the template file:
+Before running the project, configure your environment variables. `.env.example` lists them, without values.
+1. Copy the example file:
 ```bash
-cp template.env .env
+cp .env.example .env
 ```
-2. Edit `.env` with your own configuration values.
+2. Edit `.env` with your own configuration values. `.env` is git-ignored: never commit it, and never put a value in `.env.example` (gitleaks blocks commits that contain secrets).
+
+The code loads `.env` when `ENV=dev` (the default), and Docker Compose reads it automatically. When you add a variable, add its name to `.env.example` and describe it below.
 
 | Variable          | Description                                                                                                   | Example                |
 |-------------------|---------------------------------------------------------------------------------------------------------------|------------------------|
@@ -72,7 +89,7 @@ cp template.env .env
 
 You can run the project with Docker Compose:
 ```bash
-docker compose --env-file <path_to_env_file> up
+docker compose up   # reads .env; use --env-file <path> for another file
 ```
 
 This starts [RustFS](https://github.com/rustfs/rustfs), an open-source S3-compatible object storage:
@@ -80,6 +97,62 @@ This starts [RustFS](https://github.com/rustfs/rustfs), an open-source S3-compat
 - Web console: http://localhost:9001/rustfs/console/ (log in with `S3_ACCESS_KEY` / `S3_SECRET_KEY`)
 
 The buckets listed in `BUCKETS` (space-separated) are created automatically at startup.
+
+### Run the pipelines
+
+```bash
+.venv/bin/python -m {{ cookiecutter.project_slug }}          # bronze -> silver -> gold (RustFS must be running)
+.venv/bin/python -m {{ cookiecutter.project_slug }}.silver   # a single layer
+.venv/bin/pytest tests/unit tests/integration --cov   # unit + integration tests with coverage (no Docker needed)
+.venv/bin/pytest tests/data_quality             # data quality tests on the produced tables
+.venv/bin/pre-commit run --all-files            # ruff lint + format, mypy, gitleaks
+```
+
+### Code quality
+
+The rules followed by the code and by the agents (error handling, logging only, types, test-driven development, coverage, secrets) and the Definition of Done are in `CLAUDE.md` (sections 3 to 6). Tools enforce what they can:
+
+| Check | Tool | When |
+|---|---|---|
+| Lint (no `print`, no silenced errors, docstrings...) and format | ruff | pre-commit |
+| Types | mypy (`strict` on `src/`) | pre-commit |
+| Secrets | gitleaks | pre-commit |
+| Commit messages (Conventional Commits) | commitizen | commit-msg |
+| Coverage of `src/` at or above 80 % | pytest-cov | `pytest --cov` |
+
+> **macOS with the python.org installer**: the first pre-commit run downloads Go to build gitleaks, and can fail with `CERTIFICATE_VERIFY_FAILED`. That Python doesn't use the macOS certificates by default. Install them once, adjusting the version to yours, then run pre-commit again:
+>
+> ```bash
+> "/Applications/Python 3.13/Install Certificates.command"
+> ```
+
+### Working with Claude Code
+
+Running `claude` in the project starts the **project-manager** agent (set in `.claude/settings.json`), your only point of contact with a team of AI agents:
+
+| Agent | Role |
+|---|---|
+| `project-manager` | Takes the ticket you name, checks it is ready, coordinates the team, asks you the questions the team can't settle, hands the work over for acceptance. |
+| `data-architect` | Designs the model, writes the data contracts and ADRs, reviews code conformity. |
+| `data-engineer` | Implements the pipelines from the design and the contracts. |
+| `qa-analyst` | Writes the failing tests first, then tests code and data independently, against the ticket and the contracts. |
+
+Workflow, one ticket at a time: design and contracts -> failing tests written first -> implementation until they pass -> conformity review -> independent verification -> **your acceptance**. The full status workflow is in `CLAUDE.md` (2.3).
+
+Agents commit and push only to the ticket branch (`<type>/<id>-<short-slug>`). They never write to `main` and never merge: you merge during acceptance.
+
+#### OpenProject
+
+Work is tracked in OpenProject, project `{{ cookiecutter.openproject_project }}`. You create a ticket (work package) for each need, with numbered, testable acceptance criteria (`AC-1`, `AC-2`...), then ask the project-manager to take it (`take #123`). Tickets are yours: agents never create tickets or edit their description, they only comment and change statuses.
+
+- Every exchange between agents is a comment on the ticket, in French, starting with `[<sender> → <recipient>] <TYPE>` (`PLAN`, `DESIGN`, `DELIVERY`, `REVIEW`, `TEST`, `QUESTION`). The format is in `CLAUDE.md` (2.4).
+- The team stops and asks you only in the cases listed in `CLAUDE.md` (2.5).
+
+Only the architecture (designs, data contracts, ADRs) is versioned in `docs/architecture/`.
+
+The agents use the OpenProject MCP server, which must be registered in Claude Code under the name `openproject`, with its URL and API token passed through environment variables (never committed). The status workflow (OpenProject default statuses) is in `CLAUDE.md`: adjust it if your OpenProject workflow uses other statuses.
+
+To start a session without the project-manager, use `claude --agent <other-agent>` or remove the `agent` key from `.claude/settings.json`.
 
 ## 🙏 Credits
 
