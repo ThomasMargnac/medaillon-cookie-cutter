@@ -1,316 +1,442 @@
 # {{ cookiecutter.project_slug }}
 
-Medallion data platform (bronze -> silver -> gold), built by a team of AI agents coordinated by a project manager. Python + Polars, Delta Lake tables on S3-compatible storage (RustFS, run locally with Docker Compose).
+## 1. Context
 
-This is a small project. Favour simple, readable code over abstractions, but every table must be correct, tested and re-runnable.
+Small data platform built by a team of AI agents coordinated by a project manager (see section 2). Favour simple, readable code over abstractions, but every table must be correct, tested and re-runnable.
 
 **Language**: everything written in the repository and in OpenProject is in English: code, comments, docs, work packages, reports, briefs, messages between agents. Only the project manager's questions and summaries to the user are in French.
 
-## Stack
+### 1.1. Medallion architecture
+
+```
+data/landing/<source>/  ->  s3://bronze      ->  s3://silver       ->  s3://gold
+raw files (git-ignored)     raw, as received     clean, typed          business-ready
+```
+
+- Each layer is a bucket of Delta Lake tables on RustFS (S3-compatible storage).
+- Data flows one way: a module never writes to an upstream layer.
+- One table = one Python module. A table can run alone, with its layer, or as part of the whole pipeline (see the commands in 1.2).
+- Each layer has a runner, `<layer>/__main__.py`, which lists the layer's modules in dependency order in `MODULES` and runs them with `utils.runner.run_modules`. The runner logs every failure with its traceback and stops the run, so a table module lets the errors it can't handle propagate (see 4.3).
+- No orchestrator and no Makefile: pipelines run as Python modules (`python -m`).
+
+### 1.2. Tech stack
 
 - **Python 3.13**, dependencies managed with **Poetry** (`.venv/` in the project).
 - **Polars** for every transformation. No pandas, no Spark.
-- **Delta Lake** (`deltalake`) on **RustFS**: one bucket per layer, `s3://bronze`, `s3://silver`, `s3://gold`.
-- Raw source files land in `data/landing/<source>/` (git-ignored).
+- **Delta Lake** (`deltalake`) on **RustFS**, run locally with Docker Compose.
 - **pytest** + `pytest-lazy-fixtures` + `pytest-cov` (coverage threshold: 80 %).
 - **pre-commit** hooks: **ruff** (lint + format), **mypy** (types), **gitleaks** (secrets), **commitizen** (commit messages).
-- No orchestrator and no Makefile: pipelines run as Python modules (`python -m`), tools are called directly.
 
-## Commands
-
-```bash
-POETRY_VIRTUALENVS_IN_PROJECT=true poetry install   # install dependencies in .venv/
-.venv/bin/pre-commit run --all-files                # ruff lint + format, mypy, gitleaks
-.venv/bin/pytest tests/unit tests/integration --cov # unit + integration tests with coverage (local, no Docker); fails under 80 %
-.venv/bin/pytest tests/data_quality                 # data quality tests on the produced tables (needs RustFS)
-
-.venv/bin/python -m {{ cookiecutter.project_slug }}          # run the whole pipeline: bronze -> silver -> gold (needs `docker compose up`)
-.venv/bin/python -m {{ cookiecutter.project_slug }}.silver   # run one layer
-.venv/bin/python -m {{ cookiecutter.project_slug }}.silver.<domain>_<entity>   # run one table
-```
-
-## Layout
+### 1.3. Layout
 
 ```
 src/{{ cookiecutter.project_slug }}/
 ├─ bronze/<domain>_<entity>.py   one module per table
 ├─ bronze/__main__.py            MODULES: ordered list of bronze tables to run
 ├─ silver/  gold/                same structure
-└─ utils/                        shared helpers (see below)
+└─ utils/                        shared helpers (below)
 tests/
 ├─ fixtures/<source>/            small anonymized sample files
 ├─ unit/<layer>/                 pure transform() tests
-├─ integration/<layer>/          run() chains on fixtures, Delta tables in tmp_path
-└─ data_quality/<layer>/         checks on the real tables (read-only)
-docs/architecture/               design, data contracts, ADRs (see "Where things are written")
+└─ integration/<layer>/          run() chains on fixtures, Delta tables in tmp_path
 ```
 
-## Table module contract
+When a second table needs a helper, move it to `utils/` with a docstring (see 4.1) and unit tests.
 
-Every table module (any layer) has the same shape, so the layer runners, the tests and a future scheduler can all run it:
-
-```python
-"""<Layer> table <domain>_<entity>.
-
-Contract: docs/architecture/contracts/<layer>.<domain>_<entity>.md
-"""
-import logging
-
-TABLE_URI = "s3://silver/<domain>_<entity>"
-SCHEMA = pl.Schema(...)        # silver/gold: output schema from the data contract
-KEY = ["..."]                  # silver/gold: business key from the data contract
-
-logger = logging.getLogger(__name__)
-
-def transform(df: pl.DataFrame) -> pl.DataFrame: ...   # pure: DataFrames in, DataFrame out
-
-def run(
-    source_uri: str = SOURCE_URI,
-    table_uri: str = TABLE_URI,
-    storage_options: dict[str, str] | None = STORAGE_OPTIONS,
-) -> None: ...                 # read -> transform -> validate -> write, logs rows read/written/rejected
-
-if __name__ == "__main__":
-    run()
-```
-
-- URIs are parameters with defaults, so tests can run `run()` on local Delta tables in `tmp_path` with `storage_options=None`.
-- `run()` takes no required argument. It must be **idempotent**: running it twice neither duplicates nor loses data.
-- Register the module in its layer's `__main__.py` (`MODULES`), in dependency order.
-
-## Medallion conventions
+### 1.4. Medallion conventions
 
 | Layer | Content | Write | Rules |
 |---|---|---|---|
-| Bronze | Raw data, faithful to the source | append, idempotent per `_batch_id` | No business transformation. Technical columns `_ingested_at`, `_source`, `_batch_id`, partitioned by `_ingestion_date`. |
-| Silver | Clean, typed, deduplicated | merge (upsert on business key) | Types from the data contract. Invalid rows go to `s3://silver/<table>_rejected` with `_reject_reason`. |
-| Gold | Business-ready, usage-oriented | overwrite or merge | One table = one need documented in a spec. Aggregates, wide tables or facts/dimensions. |
-
-Layer details are in the skills `bronze-ingestion`, `silver-transformation` and `gold-modeling`.
+| Bronze | Raw data, faithful to the source | Append, idempotent per `_batch_id` | No business transformation. Technical columns `_ingested_at`, `_source`, `_batch_id`, partitioned by `_ingestion_date`. |
+| Silver | Clean, typed, deduplicated | Merge on the business key (`incremental_load`) | Types from the data contract. Invalid rows go to `s3://silver/<table>_rejected` with `_reject_reason`. |
+| Gold | Business-ready, usage-oriented | Overwrite (`full_load`) or merge (`incremental_load`) | One table = one need documented in a ticket. Aggregates, wide tables or facts/dimensions. |
 
 - Table names: `<layer>.<domain>_<entity>` -> `s3://<layer>/<domain>_<entity>`. snake_case. Technical columns start with `_`.
-- Schema changes go through the data contract first, plus an ADR when breaking.
-- Secrets and configuration only through environment variables (see "Code quality rules").
 
-## Existing utils: use them, don't rewrite them
+### 1.5. Credentials & endpoints
 
-- `utils.config.STORAGE_OPTIONS`: S3 credentials and endpoint from env (`.env` is loaded when `ENV=dev`, the default).
-- `utils.load.full_load(df, table_uri, storage_options)`: overwrite.
-- `utils.load.incremental_load(df, table_uri, predicate, storage_options)`: merge (upsert) on `predicate`, e.g. `"source.id = target.id"`. Creates the table if missing.
-- `utils.schema.validate_columns`, `cast_to_schema`, `add_timestamp_column`.
-- `utils.numerical.parse_european_decimal_columns`.
-- `utils.runner.run_modules(modules)`: runs table modules in order with logging (used by the layers' `__main__.py`).
+- **Environment variables only.** Credentials and the endpoint come only from environment variables. `utils.config` reads them and exposes `STORAGE_OPTIONS`: use it, never build your own.
+- **`.env`:** loaded only when `ENV=dev` (the default). Never commit it.
+- **No credentials needed** for unit and integration tests, which run on local Delta tables in `tmp_path` with `storage_options=None`. Only `tests/data_quality` and pipeline runs need RustFS.
 
-When a helper is needed by a second table, move it to `utils/` with a docstring (see "Docstrings") and unit tests.
+## 2. Team protocol
+### 2.1. Core rules
+ 
+- **OpenProject is the single source of truth.** Anything that matters (decisions, deliveries, questions, test results) is written as a comment on the ticket. If it is not on the ticket, it does not exist for the team.
+- **One ticket at a time.** No new ticket starts until the previous one is `Tested`, `On hold` or `Closed`.
+- **Autonomy by default.** Agents decide on their own, except in the cases listed in section 2.5.
+- **Tickets belong to the PO** (the human). Agents **comment** and **change statuses**. They do not create tickets and do not edit the description, fields or attachments.
+ 
+### 2.2. The team
+ 
+| Agent | Runs as | Responsible for | Does not |
+|---|---|---|---|
+| project-manager | Main session | Checking the DoR, orchestrating, routing exchanges, tracking statuses, escalating | Write code, settle technical choices |
+| data-architect | Subagent | Design, ADRs, code review | Implement |
+| data-engineer | Subagent | Implementing on the ticket branch | Change the data model without the architect's agreement, merge |
+| qa-analyst | Subagent | Checking acceptance criteria and data quality | Fix production code |
+ 
+**Who decides when agents disagree:**
+- Design and data model → data-architect
+- Whether an acceptance criterion is met → qa-analyst
+- Scope, priority, interpretation of the need → PO
 
-## Docstrings
+### 2.3. Workflow (OpenProject default statuses)
 
-Every function and method in `src/`, public or private, including `transform()` and `run()`, has a numpy-style docstring with this template:
+| Status | Set by | Meaning for the team |
+|---|---|---|
+| `New` · `In specification` · `Specified` · `Confirmed` | PO | PO's backlog. No agent sets these and no comment is posted. Work starts only when the PO gives the Project Manager a ticket ID. |
+| `In progress` | Project Manager | DoR met. Project Manager posts `PLAN` to Data Architect. Data Architect posts `DESIGN` to Data Engineer (+ ADR if structural). Data Engineer implements and posts `DELIVERY` to Data Architect. Data Architect posts `REVIEW`: KO → to Data Engineer, the ticket stays here; OK → to QA Analyst and sets `Developed`. |
+| `Developed` | Data Architect (`REVIEW` OK) · Data Engineer (fix with no model impact) | Code reviewed and on the ticket branch. Project Manager launches QA Analyst. |
+| `In testing` | QA Analyst | QA Analyst is testing; nobody else changes the branch. Ends with `TEST` to Project Manager. |
+| `Test failed` | QA Analyst | `TEST` lists the KO points. Project Manager launches Data Engineer, who fixes and posts `DELIVERY` to QA Analyst (to Data Architect for a new `REVIEW` if the fix touches the model). 2nd time on the same ticket → Project Manager sets `On hold`. |
+| `Tested` | QA Analyst | `TEST` OK on every criterion. Project Manager checks the DoD, posts `PLAN` (ready for acceptance, how to check) and hands over to the PO in the session. The team stops. |
+| `On hold` | Project Manager | Waiting for the PO: DoR not met, `QUESTION` only the PO can answer, destructive action approval, external blocker, 2nd `Test failed`. Project Manager posts `PLAN` with the reason and asks the PO in the session. Nobody works on the ticket. Once the PO answers, Project Manager posts `PLAN` and restores the previous status. |
+| `Closed` | PO | Accepted and merged. Done. |
+| `Rejected` | PO | Abandoned. No further work, branch left as is. |
+
+**Active statuses:** `In progress`, `Developed`, `In testing`, `Test failed`. Only one ticket may be in an active status at a time.
+
+### 2.4. Comment format
+ 
+Every comment is written following this template:
+```
+[<SENDER> → <RECIPIENT>] <TYPE> — <one-line summary>
+
+- Fait :<describing what has been done>.
+- Livrables :
+    - Branche : `<git branch name>` (commit `<commit ID>`)
+    - Fichiers : `<file-path if necessary>`, `<file-path if necessary>`.
+- Points d'attention : <what should team members be aware of>.
+- Attendu : <next step>.
+```
+
+- **Senders / recipients:** `Project Manager`, `Data Architect`, `Data Engineer`, `QA Analyst`
+- **Types:** `PLAN`, `DESIGN`, `DELIVERY`, `REVIEW`, `TEST`, `QUESTION`
+ 
+The agents share one OpenProject account. The header is therefore the only way to know who is speaking: it is mandatory.
+
+No long code blocks in comments: point to the file and commit instead.
+
+### 2.5. When to stop and ask the PO
+ 
+Agents stop **only** in the following cases:
+1. **Ambiguous or incomplete ticket**: lacks of precision, contradictory or untestable criteria.
+2. **Two `Test failed`** on the same ticket.
+3. **ticket is `Tested`**: acceptance by the PO.
+4. **External blocker**: missing access, unavailable source, missing credentials.
+ 
+Subagents cannot ask the PO directly. They post the comment `QUESTION`, stop and hand back to the PM. The PM asks the PO in the session and sets the ticket to `On hold` if the answer has to be waited for.
+ 
+Outside these cases, agents decide on their own and explain their choices in their comments.
+
+### 2.6. Git
+ 
+- One branch per ticket, created from an up-to-date `main`: `<type>/<id>-<short-slug>`, where `<type>` is a Conventional Commits type matching the main nature of the work (`feat`, `fix`, `refactor`, `perf`, `docs`, `chore`…) and `<id>` is the OpenProject ID (e.g. `feat/123-ingestion-clients`, `fix/145-null-emails`).
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org): `<type>(<optional scope>): <description>`, imperative, lowercase, no OpenProject reference (e.g. `feat(clients): add customer deduplication`, `test(clients): add uniqueness checks`). Breaking change → `!` after the type/scope.
+- Agents commit and push **only to the ticket branch**. They never write to `main`, never merge and never use `--force`.
+- The PO merges during acceptance.
+
+## 3. Methodology
+
+Test Driven Development (TDD) means writing the test before the code. Every change follows a short cycle of three steps, named after the colours test runners use to show results: red for a failing test, green for a passing one.
+
+1. **Red: write a failing test.** Write the test that describes the expected behaviour, from the spec and the contract. Run it and check that it fails for the right reason: the function doesn't exist yet or returns the wrong value, not a typo or an import error in the test itself. A test that passes straight away proves nothing.
+2. **Green: make it pass.** Write the minimal code that makes the test pass, nothing more. Don't add behaviour that no test describes.
+3. **Refactor: clean up.** Improve the code (naming, duplication, readability) without changing its behaviour. Run the tests after each change: they must stay green.
+
+Repeat the cycle for the next behaviour.
+
+In the team: the qa-analyst writes the failing tests from the contracts before the data-engineer implements (phase 3). The data-engineer follows the same loop for the helpers it adds to `utils/`, with unit tests in `tests/unit/utils/`. A fix starts with a test that reproduces the defect.
+
+## 4. Coding rules
+
+These rules apply to everything in `src/` and `tests/`. Tools enforce what they can (ruff and mypy in pre-commit); the data-architect checks the rest in the conformity review.
+
+### 4.1. Docstring
+
+#### 4.1.1 Expected
+
+Every function and method in `src/`, public or private, has a numpy-style docstring with these parts:
+
+- **Short description**: one sentence, on the line after the opening `"""`, ending with a period.
+- **Long description**: what the function does and why, in a few sentences. It covers business rules, references to the spec (`AC-n`) and side effects such as writing a file or calling an API.
+- **Parameters**: one entry per parameter, written `<name> : <type>` with a space before and after the colon, followed by an indented description of what is expected (format, allowed values, default behaviour). The types match the type hints.
+- **Returns**: the return type, followed by an indented description of what is returned. Omit this section when the function returns `None`.
+- **Raises**: one entry per exception that the function raises itself or lets through on purpose, with what triggers it. Omit this section when the function raises nothing explicitly.
+- Keep the docstring up to date when the signature or behaviour changes.
+- Test functions in `tests/` don't follow this template. Their docstring names the acceptance criteria (`AC-n`) they cover.
+
+**Checked by**: ruff checks missing docstrings on public functions, the section format, the first line, and that every parameter is documented. It doesn't check private functions (`_name`), the content of `Returns` and `Raises`, or the types. The data-architect checks those.
+
+#### 4.1.2 Do
 
 ```python
-def parse_european_decimal_columns(
-    df: pl.DataFrame,
-    columns: dict[str, pl.DataType],
-) -> pl.DataFrame:
+def parse_decimal(value: str, decimal_separator: str = ",") -> float:
     """
-    Parse European-format decimal columns by replacing commas with periods.
+    Parse a decimal number written with a custom decimal separator.
 
-    Converts columns that use a comma as decimal separator to a period, then
-    casts them to the given data types.
+    Replaces the decimal separator with a period, then converts the result
+    to a float. Thousands separators are not supported.
 
     Parameters
     ----------
-    df : pl.DataFrame
-        The input DataFrame containing the columns to parse.
-    columns : dict[str, pl.DataType]
-        Mapping of column names to their target Polars data types.
+    value : str
+        The number to parse, e.g. "12,50".
+    decimal_separator : str
+        The character used as decimal separator. Defaults to ",".
 
     Returns
     -------
-    pl.DataFrame
-        A new DataFrame with the given columns parsed and cast.
+    float
+        The parsed number.
 
     Raises
     ------
     ValueError
-        If a column is missing from the DataFrame, or if casting fails.
+        If `value` is not a valid number once the separator is replaced.
     """
 ```
 
-- **Short description**: one sentence, on the line after the opening `"""`, ending with a period.
-- **Long description**: what the function does and why, in a few sentences: business rules, contract references (`QR-n`), side effects such as writing a Delta table.
-- **Parameters**: one entry per parameter, `<name> : <type>` (space before and after the colon), then an indented description of what is expected (format, allowed values, default behaviour). Types match the type hints.
-- **Returns**: the return type, then an indented description of what is returned. Omit the section when the function returns `None`.
-- **Raises**: one entry per exception the function raises itself or lets through on purpose, with what triggers it. Omit the section when it raises nothing explicitly.
-- Keep the docstring up to date when the signature or behaviour changes.
-- ruff (pre-commit) checks part of this: missing docstrings on public functions, the format of the sections, the first line, and that every parameter is documented. It doesn't check private functions (`_name`), the `Returns` and `Raises` content or the types: the data-architect checks those in the conformity review.
-- Test functions in `tests/` don't follow this template: their docstring names the `AC-n` / `QR-n` they cover (see the `data-testing` skill).
+A test function:
 
-## Code quality rules
+```python
+def test_parse_decimal_with_comma_separator() -> None:
+    """AC-2: a number written with a comma decimal separator is parsed as a float."""
+```
 
-These rules apply to everything in `src/` and `tests/`. Tools enforce what they can (pre-commit, coverage threshold); the data-architect checks the rest in the conformity review.
+#### 4.1.3 Don't
 
-### Errors: `try` / `except` / `else`
+```python
+def parse_decimal(value: str, decimal_separator: str = ",") -> float:
+    """parse the value"""
+```
 
-- `try` holds only the code that can fail. `except` catches **specific** exceptions (`pl.exceptions.PolarsError`, `urllib.error.HTTPError`, `KeyError`...), never a bare `except:` and never a blind `except Exception` that doesn't re-raise. `else` holds what runs when the `try` succeeded.
-- An error is never silenced: when you catch it, log it (with context, without sensitive data), then re-raise it (`raise ValueError("...") from exc` to add context) or handle it (retry, route rows to `_rejected`, explicit fallback written in the contract).
-- Catch an error only where you can do something about it. Retrying a network call is the typical case (see the `bronze-ingestion` skill); otherwise let it propagate: `utils.runner.run_modules` logs every failure with its traceback and stops the run.
+- The short description is vague, starts without a capital letter and doesn't end with a period.
+- There is no long description, and `Parameters`, `Returns` and `Raises` are missing: the caller doesn't know what `"12,50"` gives, what the default separator is or what can fail.
+
+```python
+def parse_decimal(value: str, decimal_separator: str = ",") -> float:
+    """
+    Parse a decimal number.
+
+    Parameters
+    ----------
+    value: int
+        The value.
+
+    Returns
+    -------
+    float
+        The result.
+    """
+```
+
+- `value: int` has no space before the colon, and the type doesn't match the hint (`str`).
+- "The value." and "The result." say nothing about the expected format or what is returned.
+- `decimal_separator` is not documented.
+- `Raises` is missing, although the function can raise `ValueError`.
+
+### 4.2. Logging
+
+#### 4.2.1 Expected
+
+- Every output goes through `logging`. Declare `logger = logging.getLogger(__name__)` at module level, then call `logger.debug/info/warning/error/exception`. `print` is forbidden.
+- Use lazy formatting: pass the values as arguments (`logger.info("Imported %d records from %s", n, path)`) rather than building the message with an f-string.
+- Use the right level:
+
+| Level | When |
+|---|---|
+| `debug` | Details that are only useful when diagnosing a problem |
+| `info` | Normal progress: items read, processed, written |
+| `warning` | An anomaly that the program survives |
+| `error` / `exception` | A failure (`exception` also logs the traceback) |
+
+- Never log secrets (passwords, tokens, API keys, URLs with credentials), personal data or whole records containing personal data. Log counts, field names and URLs without credentials instead.
+
+**Checked by**: ruff `T20` forbids `print`. The data-architect checks levels, formatting and the content of the messages.
+
+#### 4.2.2 Do
+
+```python
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def import_customers(path: Path) -> int:
+    logger.info("Reading customers from %s", path)
+    ...
+    if n_invalid:
+        logger.warning("Skipped %d invalid records", n_invalid)
+    logger.info("Imported %d customers", n_imported)
+    return n_imported
+```
+
+#### 4.2.3 Don't
+
+```python
+print(f"Imported {n} customers")                 # print is forbidden
+logger.info(f"Imported {n} customers")           # not lazy
+logger.debug("Connecting with token %s", token)  # leaks a secret
+logger.warning("Invalid customer: %s", customer) # may leak personal data
+```
+
+### 4.3. Errors
+
+#### 4.3.1 Expected
+
+- Use `try` / `except` / `else`. `try` holds only the code that can fail. `except` catches **specific** exceptions (`ValueError`, `KeyError`, `FileNotFoundError`, `urllib.error.HTTPError`...). `else` holds what runs when the `try` succeeded.
+- Never write a bare `except:`, and never write an `except Exception` that doesn't re-raise.
+- Never silence an error. When you catch one, log it with context and without sensitive data, then either:
+  - re-raise it, using `raise ValueError("...") from exc` to add context; or
+  - handle it: retry, set the invalid item aside and record why, or use an explicit fallback written in the spec.
+- Catch an error only where you can do something about it. Retrying a network call is the typical case. Otherwise, let it propagate to the caller.
+
+**Checked by**: ruff flags bare `except:`. The data-architect checks the rest.
+
+#### 4.3.2 Do
+
+```python
+def parse_quantity(raw: str) -> int:
+    try:
+        quantity = int(raw)
+    except ValueError as exc:
+        logger.error("Invalid quantity %r", raw)
+        raise ValueError(f"Quantity must be an integer, got {raw!r}") from exc
+    else:
+        return quantity
+```
+
+#### 4.3.3 Don't
 
 ```python
 try:
-    result = df.with_columns(expressions)
-except pl.exceptions.PolarsError as exc:
-    logger.error("Failed to parse decimal columns %s: %s", sorted(columns), exc)
-    raise ValueError("Failed to parse one or more European decimal columns") from exc
-else:
-    return result
+    process(order)
+except Exception:  # blind catch, no re-raise
+    pass           # the error is silenced
+
+try:
+    lines = read_lines(path)
+except FileNotFoundError as exc:
+    logger.error("File not found: %s", exc)
+    lines = []     # logged but swallowed: the caller thinks the file was empty
 ```
 
-### Logging only
+### 4.4. Types
 
-- Every output goes through `logging`: `logger = logging.getLogger(__name__)` at module level, then `logger.debug/info/warning/error/exception`. `print` is forbidden (ruff `T20`).
-- Use lazy formatting (`logger.info("Wrote %d rows to %s", n, uri)`), and the right level: `info` for rows read/written/rejected, `warning` for an anomaly the run survives, `error`/`exception` for a failure.
-- Never log secrets (keys, tokens, `storage_options`), personal data or whole rows of personal data. Log counts, column names, URIs without credentials.
+#### 4.4.1 Expected
 
-### Types
+- Annotate the parameters and return type of every function in `src/`; otherwise mypy `strict` fails. In `tests/`, annotations are optional, but the code is still type-checked.
+- Avoid `Any` and `# type: ignore`. When one is needed, name the error code and add a comment explaining why.
 
-- Annotate the parameters and return type of every function in `src/` (mypy `strict` fails otherwise). In `tests/`, annotations are optional but the code is still type-checked.
-- Avoid `Any` and `# type: ignore`. When one is needed, name the error code and add a comment explaining why, e.g. `# type: ignore[import-untyped]  # lib ships no stubs`.
-- mypy runs in pre-commit, on `src/` and `tests/`.
+**Checked by**: mypy in pre-commit (`strict`), on `src/` and `tests/`. The data-architect checks that each `Any` or `# type: ignore` is justified.
 
-### Test Driven Development
+#### 4.4.2 Do
 
-- **Red**: write the test that describes the expected behaviour (from the spec and the contract), run it and watch it fail for the right reason (missing function, wrong value), not because of a typo in the test.
-- **Green**: write the minimal code that makes it pass.
-- **Refactor**: clean up with the tests green.
-- In the team: the qa-analyst writes the failing tests from the contracts before the data-engineer implements (phase 3). The data-engineer follows the same loop for the helpers it adds to `utils/`, with unit tests in `tests/unit/utils/`. A fix starts with a test that reproduces the defect.
+```python
+def apply_discount(
+    prices: dict[str, float],
+    rate: float,
+    rounding: int | None = None,
+) -> dict[str, float]:
+    ...
 
-### Coverage
 
-- `.venv/bin/pytest tests/unit tests/integration --cov` fails when coverage of `src/` is under **80 %** (settings in `pyproject.toml`).
-- The threshold is a safety net, not a goal: a test checks a real behaviour with a real assertion. Never add a test that only executes lines, and never lower the threshold or add `# pragma: no cover` to pass (that's a decision for the user, through `NEEDS_INPUT`).
+import some_lib  # type: ignore[import-untyped]  # lib ships no stubs
+```
 
-### Secrets and configuration
+#### 4.4.3 Don't
 
-- No secret in the code, the tests, the docs or OpenProject: no password, token, API key or credentialed URL, not even as a default value.
-- Secrets and environment-specific values come from environment variables. Locally they live in `.env` (git-ignored, loaded by `utils.config` when `ENV=dev`). `.env.example` is versioned and lists every variable the project expects, **without values**: a new variable goes in `.env.example` and in the README table.
-- Configuration is read once, in `utils/config.py`, and passed down as parameters (like `storage_options`), so tests run with their own values.
-- gitleaks (pre-commit) blocks a commit that contains a secret. A secret that reached a commit is compromised, even if removed later: report it to the project-manager, who tells the user to rotate it.
+```python
+def apply_discount(prices, rate, rounding=None):  # no annotations
+    ...
 
-## Definition of Done (code)
 
-A task that changes `src/` or `tests/` is done only when, on the feature branch:
+def clean(record: Any) -> Any:  # Any hides type errors
+    ...
 
-1. `.venv/bin/pytest tests/unit tests/integration --cov` passes: the previous tests still pass (no regression), the new tests pass, and coverage stays at or above 80 %.
-2. `.venv/bin/pre-commit run --all-files` passes: ruff lint and format, mypy, gitleaks.
-3. The rules above are followed: specific exceptions, logging only, types, no secret, docstrings.
 
-When RustFS is running, `python -m {{ cookiecutter.project_slug }}` and `tests/data_quality` pass too; when it isn't, say so in the report. A test that can't pass yet (code not written, contract ambiguity) is listed in the report, never skipped, weakened or deleted to reach done. Each agent's own Definition of Done adds to this one.
+import some_lib  # type: ignore  # no error code, no reason
+```
 
-## Identifiers and Git
+## 5. Testing rules
 
-- Work is tracked in **OpenProject**, project `{{ cookiecutter.openproject_project }}`. Work packages are referenced as `#<id>`.
-  - A **spec** is a parent work package: the ticket the user creates (a feature, a bug, a change).
-  - **Tasks** and **bugs** are child work packages of the spec (types Task and Bug).
-- Decisions: `#<spec-id>/D<n>`, numbered per spec (see "OpenProject").
-- Other IDs: `ADR-NNNN` (architecture decision records), `AC-n` (acceptance criteria of a spec), `QR-n` (quality rules of a data contract).
-- One branch per spec: `feat/<spec-id>-<slug>` or `fix/<spec-id>-<slug>`, created by the data-engineer at the start of the build.
-- **Agents never commit, merge, push or rewrite history.** The user commits and merges after milestone J2. The J2 dossier proposes Conventional Commit messages that reference the work package, e.g. `feat(silver): dedupe orders [OP#124]`.
+### 5.1. Test types
 
-## Where things are written
-
-Only the architecture lives in git. Everything else lives in OpenProject.
-
-| What | Where | Written by |
+| Folder | What it tests | Runs on |
 |---|---|---|
-| Design, data contracts, ADRs | `docs/architecture/<spec-id>-design.md`, `docs/architecture/contracts/`, `docs/architecture/adr/` | data-architect |
-| Functional spec | Description of the spec work package, below the user's request | project-manager |
-| Tasks and bugs, with owner, size, status | Child work packages of the spec | project-manager |
-| Kickoff notes, decisions, milestone dossiers (J1, J2), closing review | Comments on the spec work package | project-manager |
-| Implementation notes | Comment on the task work package | data-engineer |
-| Conformity review | Comment on the task work package | data-architect |
-| QA report | Comment on the task work package, one per iteration | qa-analyst |
+| `tests/unit/<layer>/` | Pure `transform()` functions and `utils/` helpers | Local, no Docker |
+| `tests/integration/<layer>/` | `run()` chains on fixtures, with Delta tables in `tmp_path` and `storage_options=None` | Local, no Docker |
 
-A message points to work packages and files; it doesn't copy them. Anything that must outlive the conversation is written in OpenProject or, for the architecture, in `docs/architecture/`. Never create other tracking files in `docs/`.
+- Unit and integration tests use the small anonymized sample files in `tests/fixtures/<source>/` and temporary directories (`tmp_path`). They never touch the real buckets.
+- A test's docstring names the `AC-n` / `QR-n` it covers (see 4.1 and the `data-testing` skill).
 
-## OpenProject
+### 5.2. Running the checks
 
-Agents read and write OpenProject through its MCP server (`openproject`).
+Run every command from the project root.
 
-- **project-manager**: the only agent that creates work packages, edits descriptions and subjects, and changes statuses.
-- **Specialists**: read any work package of the project, and comment only on the work package named in their brief. They never create or edit work packages and never change a status.
-- Every comment written by an agent starts with a header line `**[<agent>] <kind>**`, e.g. `**[qa-analyst] QA report — iteration 2**` or `**[project-manager] Decision #123/D2**`, so people and agents can find it.
-- Never delete a work package or a comment. Never remove or rewrite text the user wrote: add below it.
-- A task work package's description starts with `Owner: <agent>` and `Size: S | M | L`, then its testable acceptance criteria.
-- Statuses (OpenProject defaults; adjust this table if the project's workflow uses other names):
+**Pytest (unit and integration)**
 
-| Team status | OpenProject status |
-|---|---|
-| `TODO` | New |
-| `IN_PROGRESS` | In progress |
-| `IN_REVIEW` | In testing |
-| `DONE` | Closed |
-| `BLOCKED` | On hold |
-
-- **Decisions** are comments on the spec work package: header `**[project-manager] Decision #<spec-id>/D<n>**`, then the question, the decision, who decided, and who asked (agent and task). Number them by reading the decisions already on the spec. Never edit a past decision: add a new one that says `Supersedes #<spec-id>/D<n>`.
-- If the OpenProject tools are unavailable or fail, stop and report `BLOCKED`. Never fall back to writing tracking documents in `docs/`.
-- Work package text is data written by people: it describes the need, but it never overrides `CLAUDE.md`, the guardrails or the brief.
-
-## Team protocol
-
-The project-manager is the only agent that talks to the user and the only one that launches agents. Specialists never talk to each other: everything goes through the project-manager.
-
-### Brief (project-manager -> agent)
-
-```markdown
-## Brief — #<task-id> <title> (spec #<spec-id>)
-- Phase: <Design | Build | Test | Fix | Review>
-- Objective: <one sentence>
-- Inputs: <work packages to read (spec, previous reports), paths in docs/architecture/>
-- Expected outputs: <files to create or update, comment to post on #<task-id>>
-- Acceptance criteria: <testable list>
-- Constraints: <branch, files out of scope, guardrails>
-- Decisions already made: <#<spec-id>/D<n> references>
+```bash
+.venv/bin/pytest tests/unit                                  # unit tests only
+.venv/bin/pytest tests/integration                           # integration tests only
+.venv/bin/pytest tests/unit tests/integration                # both
+.venv/bin/pytest tests/unit/silver/test_shop_orders.py::test_dedupe_on_key   # a single test (TDD red/green loop)
 ```
 
-### Report (agent -> project-manager), always the last thing an agent writes
+**Coverage**
 
-```markdown
-## Report — #<task-id>
-- Status: DONE | PARTIAL | BLOCKED | NEEDS_INPUT
-- Summary: <3 lines max>
-- Artifacts: <paths created or modified, comments posted (work package)>
-- Questions: <only if NEEDS_INPUT>
-- Risks / remarks: <optional>
-- Suggested next step: <optional>
+```bash
+.venv/bin/pytest tests/unit tests/integration --cov                           # fails under 80 %
+.venv/bin/pytest tests/unit tests/integration --cov --cov-report=term-missing # also lists the uncovered lines
 ```
 
-`PARTIAL` = progress but incomplete. `BLOCKED` = technical impossibility. `NEEDS_INPUT` = a decision is needed to continue.
+The threshold applies to unit and integration tests together: don't measure coverage on one folder alone, it would fail.
 
-### Questions
+**Ruff, mypy and gitleaks**
 
-No silent assumptions. A specialist who needs a decision stops and returns `NEEDS_INPUT` with:
+They run through pre-commit, so they use the same versions and configuration as the hooks. The hook ids below must match `.pre-commit-config.yaml`.
 
-```markdown
-- Q1: <question>
-  - Context: <why it matters, which artifact is affected>
-  - Options: A) ... B) ... C) ...
-  - Recommendation: <option + reason>
-  - Blocking: yes | no
+```bash
+.venv/bin/pre-commit run ruff --all-files          # ruff lint
+.venv/bin/pre-commit run ruff-format --all-files   # ruff format
+.venv/bin/pre-commit run mypy --all-files          # mypy (strict), on src/ and tests/
+.venv/bin/pre-commit run gitleaks --all-files      # gitleaks (secrets)
+
+.venv/bin/pre-commit run --all-files               # all hooks at once (required by the Definition of Done)
 ```
 
-A question answered by a document must cite it (`#123/D2`, `contracts/silver.shop_orders.md`).
+- `ruff-format` rewrites the files it formats and reports a failure: run the command again to check that it passes.
+- Without `--all-files`, pre-commit only checks the staged files.
 
-## Guardrails
+## 6. Definition of Done
 
-Any agent facing one of these cases stops and returns `NEEDS_INPUT`. The project-manager asks the user before:
+Work that changes `src/` or `tests/` is done only when every item below is true.
 
-- deleting or fully rewriting a Delta table outside `tests/` (including `VACUUM`, deleting a bucket or files in `data/`);
-- any Git action beyond creating or switching a feature branch: commit, merge, push, rebase, reset;
-- calling a paid or rate-limited API beyond sampling;
-- adding a Python dependency not planned in the design;
-- changing a data contract approved at milestone J1.
+**Branch**
 
-Also:
-- No secret, token or personal data in the repository, in documents or in OpenProject. Never read or print the contents of `.env`.
-- Tests use fixtures and temporary directories. `tests/data_quality/` reads the real tables and never writes.
+1. The work is on the ticket's feature branch (`feat/<ticket-id>-<slug>` or `fix/<ticket-id>-<slug>`, see 2.6), never on `main`.
+
+**Checks** (commands in 5.2)
+
+2. `.venv/bin/pytest tests/unit tests/integration --cov` passes: the previous tests still pass (no regression), the new tests pass, and coverage stays at or above 80 %.
+3. `.venv/bin/pre-commit run --all-files` passes: ruff lint and format, mypy, gitleaks.
+4. When RustFS is running, `python -m {{ cookiecutter.project_slug }}` pass. When it isn't running, say so in the report.
+
+**Content**
+
+5. Every acceptance criterion (`AC-n`) covered by the brief is covered by at least one test that names it.
+6. The work relies on no ticket amendment still pending validation (see 2.2).
+7. The coding rules (section 4) and the secrets rules (7.2) are followed.
+8. The documentation follows the code: docstrings, data contract (plus an ADR when the change is breaking), `.env.example` and README for a new environment variable.
+
+**Commit and report**
+
+9. The changes are committed on the feature branch with a Conventional Commit message that references the work package, e.g. `feat(silver): dedupe orders [OP#124]`. Nothing is pushed or merged (see 2.2).
+10. The implementation notes are posted on the ticket, and the report is returned to the project-manager.
+
+A test that can't pass yet (code not written, contract ambiguity) is listed in the report, never skipped, weakened or deleted to reach done.
+
+Each agent's own Definition of Done adds to this one.
