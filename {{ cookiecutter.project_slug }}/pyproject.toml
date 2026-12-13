@@ -25,7 +25,7 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.ruff.lint]
-# See "Code quality rules" and "Docstrings" in CLAUDE.md.
+# See .claude/rules/coding-rules.md.
 extend-select = [
     "D", "D417",  # numpy docstrings, plus every parameter documented (D417)
     "T20",        # no print(): use logging
@@ -70,7 +70,7 @@ branch = true
 omit = ["*/__main__.py"]
 
 [tool.coverage.report]
-# Applied when pytest runs with --cov (see "Commands" in CLAUDE.md).
+# Applied when pytest runs with --cov (see "5.2. Running the checks" in CLAUDE.md).
 fail_under = 80
 show_missing = true
 skip_covered = true

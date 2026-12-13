@@ -1,6 +1,6 @@
 ---
 name: data-testing
-description: How the QA analyst tests a medallion project with pytest and Polars. Covers unit tests of transform functions, integration tests on fixtures in tmp_path, data quality tests on the real Delta tables, mapping tests to acceptance criteria and contract rules, and the QA report. Use when writing, running or reporting tests.
+description: How the QA analyst tests a medallion project with pytest and Polars. Covers unit tests of transform functions, integration tests on fixtures in tmp_path, data quality tests on the real Delta tables, mapping tests to acceptance criteria and contract rules, and the TEST comment. Use when writing, running or reporting tests.
 ---
 
 # Data testing
@@ -9,17 +9,18 @@ Tests are written **from the spec and the data contracts, not from the code**. A
 
 ## Test first
 
-Tests are the red step of Test Driven Development (see "Code quality rules" in `CLAUDE.md`): you write them **before** the data-engineer writes the code, from the signatures in the design.
+Tests are the red step of Test Driven Development (`CLAUDE.md` 3): you write them **before** the data-engineer writes the code, from the signatures in the design. You never commit them: the data-engineer commits them with its code.
 
 1. Write the tests for a module from its contract and the acceptance criteria.
 2. Run them. Each one must fail **for the right reason**: `ModuleNotFoundError` / `ImportError` because the module doesn't exist yet, or an assertion on the expected value. A test that fails on its own error (typo, broken fixture, wrong signature compared with the design) is fixed now. A test that already passes before the code exists tests nothing: rewrite it.
-3. List the failing tests in your report: they are the data-engineer's target. The data-engineer never changes them.
+3. Check them with `.venv/bin/pre-commit run --files <your test files>` (untracked files are skipped by `--all-files`).
+4. List the failing tests in your `TEST` comment to Data Engineer: they are its target. The data-engineer never changes them.
 
-Every defect you report later also gets its reproduction test first: it fails until the fix, then stays in the suite as a regression test.
+Every blocking or major defect you report later also gets its reproduction test first (not committed): it fails until the fix, then the data-engineer commits it with the fix and it stays in the suite as a regression test.
 
 ## Traceability
 
-Every acceptance criterion (`AC-n` in the spec) and every quality rule (`QR-n` in a contract) gets at least one test. Put the ID in the test name or docstring so the QA report can map them:
+Every acceptance criterion (`AC-n` in the ticket's description) and every quality rule (`QR-n` in a contract) gets at least one test. Put the ID in the test name or docstring so the `TEST` comment can map them:
 
 ```python
 def test_silver_shop_orders_qr2_amount_non_negative(...):
@@ -82,51 +83,55 @@ Never write to `s3://` from a test.
 
 pytest exits with code 5 when it collects no tests (e.g. an empty `tests/data_quality/` on a new project). That isn't a failure.
 
-During the build phase, the code may not exist yet. List the tests that can't import or fail, and that's expected. Don't weaken a test to make it pass.
+During the red step, the code doesn't exist yet. List the tests that can't import or fail, and that's expected. Don't weaken a test to make it pass.
 
 Test code passes `.venv/bin/pre-commit run --all-files` like the rest: ruff, mypy (annotations optional in `tests/`, but the bodies are type-checked) and gitleaks. Use `logging` or assertions, never `print`. Fixtures contain no secret and no real personal data.
 
 ## Coverage
 
-- In the test phase, always run with `--cov`. The terminal report lists the coverage of `src/` per file, with the `Missing` lines; the run fails under 80 % (`pyproject.toml`, `[tool.coverage.report]`).
+- In verification, always run with `--cov`. The terminal report lists the coverage of `src/` per file, with the `Missing` lines; the run fails under 80 % (`pyproject.toml`, `[tool.coverage.report]`).
 - Under the threshold, or a contract rule in a `Missing` line: write the missing test from the contract. If the uncovered code isn't described by any document, it's either a contract gap or dead code: report it as a defect, don't write a test from the code.
 - Never write a test whose only purpose is to execute lines: every test asserts a behaviour from a document. Never lower the threshold or add `# pragma: no cover`.
 
-## QA report: comment on the task work package
+## TEST comment on the ticket
 
-Post it on the work package named in your brief. Each iteration is a new comment: never edit a past report.
+In French, following the template in `CLAUDE.md` 2.4, with these sections after the four items. Each iteration is a new comment: never edit a past one.
+
+- **Red step**: to Data Engineer, with the list of failing tests and why each fails. The status stays `In progress`.
+- **Verification**: to Project Manager, with the sections below. Set `Tested` (every criterion OK, no blocking or major defect) or `Test failed`.
 
 ```markdown
-**[qa-analyst] QA report — iteration N**
+[QA Analyst → Project Manager] TEST — Vérification, itération N : OK | KO
 
-### Scope
-<Tables, modules and spec version tested.>
+- Fait : <périmètre testé : tables, modules>. Branche `<branche>` (commit `<id>`).
+- Livrables :
+    - Branche : `<branche>` (commit `<id>`)
+    - Fichiers : <tests de reproduction non commités, le cas échéant>
+- Points d'attention : <défauts mineurs, tests data quality non lancés et pourquoi>.
+- Attendu : <recette du PO | correction par le Data Engineer>.
 
-### Tests run
-| Level | Passed | Failed | Skipped |
+### Tests lancés
+| Niveau | OK | KO | Ignorés |
 |---|---|---|---|
 
-### Code coverage
-`src/` coverage: NN % (threshold 80 %). Files under the threshold: ...
+### Couverture du code
+Couverture de `src/` : NN % (seuil 80 %). Fichiers sous le seuil : ...
 
-### Requirements coverage
-| Requirement | Tests |
+### Couverture des exigences
+| Exigence | Tests |
 |---|---|
 | AC-1 | test_... |
 | QR-2 (silver.shop_orders) | test_... |
 
-### Defects
-| ID | Severity | Description | Reproduction | Code defect or contract ambiguity? |
+### Défauts
+| ID | Gravité | Description | Reproduction | Défaut de code ou ambiguïté du contrat ? |
 |---|---|---|---|---|
-| DEF-1 | major | Duplicate order_id in silver | `pytest tests/data_quality/silver/test_shop_orders.py::test_..._key_unique` | Code |
-
-### Verdict
-Ready | Not ready — <why>
+| DEF-1 | majeur | order_id en double dans silver | `pytest tests/data_quality/silver/test_shop_orders.py::test_..._key_unique` | Code |
 ```
 
-`DEF-n` IDs are local to the report. The project-manager turns the defects into Bug work packages. In a re-test, refer to a defect by its Bug work package (`#<id>`) when one exists.
+`DEF-n` IDs are local to the ticket: keep the same ID for the same defect across iterations. Agents never create a work package for a defect: the PO decides whether one deserves its own ticket.
 
 Severities:
-- **blocking**: wrong or lost data in a gold output, a non-idempotent run, a crash, a regression (a test that passed before now fails), a secret found by gitleaks;
-- **major**: a contract rule violated, an acceptance criterion not met, coverage under 80 %, a mypy error in `src/`;
-- **minor**: cosmetic, a log or a message, no effect on the data.
+- **bloquant**: wrong or lost data in a gold output, a non-idempotent run, a crash, a regression (a test that passed before now fails), a secret found by gitleaks;
+- **majeur**: a contract rule violated, an acceptance criterion not met, coverage under 80 %, a mypy error in `src/`;
+- **mineur**: cosmetic, a log or a message, no effect on the data. Listed in `Points d'attention`; doesn't prevent `Tested`.

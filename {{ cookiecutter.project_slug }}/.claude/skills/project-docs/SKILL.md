@@ -1,137 +1,77 @@
 ---
 name: project-docs
-description: Templates and rules for what the project manager writes in OpenProject, which is the functional spec, task and bug work packages, decisions, kickoff and closing notes, and milestone dossiers (J1, J2). Use when creating or updating any of them.
+description: Templates for the PLAN comments the project manager posts on the OpenProject ticket, which cover starting the work, putting the ticket On hold with the question for the PO, recording the PO's decision, answering a QUESTION, and handing over for acceptance. Use before posting any PLAN comment.
 ---
 
-# Project documents in OpenProject
+# PLAN comments
 
-Everything here is written in OpenProject, in English, short, and points to other work packages and files instead of copying them. The rules on who writes what, comment headers and statuses are in `CLAUDE.md` ("OpenProject").
+The project manager writes only `PLAN` comments and statuses in OpenProject. It never creates a work package and never edits a ticket's description, fields or attachments: tickets belong to the PO (`CLAUDE.md` 2.1).
 
-OpenProject descriptions and comments are Markdown. Reference work packages as `#<id>` and files by their path in the repository.
+Every comment follows the template in `CLAUDE.md` 2.4, **in French**: header, then `Fait`, `Livrables`, `Points d'attention`, `Attendu`. Keep it short, and point to comments (`#<comment-id>`), files and commits instead of copying them. Reference acceptance criteria as `AC-n`, as numbered in the ticket's description.
 
-## Functional spec: description of the spec work package
-
-The user wrote the top of the description. Keep it as it is and add the spec **below** it:
+## Start of work (status `In progress`)
 
 ```markdown
----
-## Spec
+[Project Manager → Data Architect] PLAN — Démarrage du ticket #<id>
 
-Track: full | short
-Status: draft | approved (J1 on YYYY-MM-DD) | delivered
-
-### Context
-<Why this is needed, for whom.>
-
-### Goal
-<One or two sentences.>
-
-### Sources
-| Source | Location / access | Format | Frequency | Notes |
-|---|---|---|---|---|
-
-### Expected gold outputs
-| Table | Consumer | What it shows / serves |
-|---|---|---|
-
-### Acceptance criteria
-- AC-1: <testable statement, e.g. "gold.sales_daily has one row per day and shop since 2025-01-01">
-- AC-2: ...
-
-### Out of scope
-- ...
-
-### Open questions
-- [blocking] ...
-- [non-blocking] ...
-
-### Links
-<Design: docs/architecture/<spec-id>-design.md, contracts, ADRs, once they exist.>
+- Fait : DoR vérifiée : besoin, sources, sorties attendues et critères AC-1 à AC-n présents et testables.
+- Livrables :
+    - Branche : `<type>/<id>-<short-slug>` (à créer par le Data Architect)
+    - Fichiers : —
+- Points d'attention : <contraintes, risques, tables existantes concernées>.
+- Attendu : design, contrats et ADR si structurant, puis `DESIGN` au QA Analyst.
 ```
 
-Acceptance criteria must be checkable by a test, without interpretation. "Data is clean" is not a criterion. "No duplicate `order_id` in silver.shop_orders" is.
-
-If the user changes the request later, update the spec and say what changed in a comment.
-
-## Task work package
-
-Child of the spec, type Task. Subject: an imperative title (`Design and contracts`, `Implement silver.shop_orders`). Description:
+## DoR not met, or a question for the PO (status `On hold`)
 
 ```markdown
-Owner: data-architect | data-engineer | qa-analyst
-Size: S | M | L
+[Project Manager → Project Manager] PLAN — En attente du PO : <motif en quelques mots>
 
-### Acceptance criteria
-- ...
-
-### Inputs
-<Work packages, files, decisions (#<spec-id>/D<n>).>
+- Fait : <ce qui bloque : DoR incomplète, QUESTION #<comment-id>, action destructive/coûteuse/cassante, blocage externe, 2e Test failed>.
+- Livrables :
+    - Branche : `<branche>` (commit `<id>`) ou —
+    - Fichiers : —
+- Points d'attention : statut précédent : `<statut>`. Personne ne travaille sur le ticket.
+- Attendu : réponse du PO à : <la question, avec les options et la recommandation>.
 ```
 
-## Bug work package
+## The PO's answer (previous status restored)
 
-Child of the spec, type Bug. Created by you when triaging a QA report or a conformity review. Description:
+Every answer from the PO is recorded here, numbered `D1`, `D2`... in the ticket. Read the earlier `PLAN` comments to number it. Never edit a past decision: record a new one that replaces it.
 
 ```markdown
-Severity: blocking | major | minor
-Found in: <QA report or review comment, on #<task-id>, iteration N>
-Owner: data-engineer
+[Project Manager → <agent qui a posé la question>] PLAN — Décision D<n> du PO
 
-### Description
-### Reproduction
-<Command or test, e.g. `pytest tests/data_quality/silver/test_shop_orders.py::test_..._key_unique`>
-
-### Fix iterations
-<One line per iteration: date, what changed, re-test verdict. Stop at 3 and ask the user.>
+- Fait : décision D<n> : <la décision>. Question : <la question> (#<comment-id>).
+- Livrables :
+    - Branche : `<branche>` ou —
+    - Fichiers : —
+- Points d'attention : <ce que la décision change ; remplace D<m> le cas échéant>.
+- Attendu : <reprise : ce que l'agent fait ensuite>. Statut rétabli : `<statut>`.
 ```
 
-## Decision: comment on the spec work package
+## Answer to a QUESTION already settled by the documents
 
 ```markdown
-**[project-manager] Decision #<spec-id>/D<n>**
-- Question: Are CSV amounts VAT-inclusive?
-- Decision: Yes, VAT-inclusive.
-- Decided by: User | data-architect | project-manager
-- Asked by: data-architect, #<task-id>
-- Supersedes: #<spec-id>/D<m> (only if it replaces a past decision)
+[Project Manager → <agent>] PLAN — Réponse à la question #<comment-id>
+
+- Fait : réponse : <réponse>. Source : <description du ticket, D<n>, contrat, ADR>.
+- Livrables : —
+- Points d'attention : —
+- Attendu : <reprise>.
 ```
 
-Record every answer from the user, every arbitration and every milestone go. Number decisions by reading the decision comments already on the spec. Never edit a past decision: add a new one that supersedes it.
+## Ready for acceptance (status `Tested`)
 
-## Kickoff notes: comment on the spec work package
-
-```markdown
-**[project-manager] Kickoff**
-- Need: ...
-- Sources: ...
-- Expected outputs: ...
-- Track: full | short — <why>
-```
-
-## Milestone dossier: comment on the spec work package
-
-One page at most:
+Post it only once the Definition of Done in `CLAUDE.md` 6 is checked.
 
 ```markdown
-**[project-manager] Milestone J1 | J2**
+[Project Manager → Project Manager] PLAN — Prêt pour la recette du PO
 
-### What was done
-### Key decisions (#<spec-id>/D<n>, ADR-NNNN)
-### Open questions for the user
-### Risks
-### Recommendation
-```
-
-J2 also includes:
-- the QA verdict and the open minor defects (their Bug work packages);
-- the **proposed commit(s)**: Conventional Commits that reference the work packages (`[OP#<id>]`), plus the list of files per commit;
-- the commands to merge, for the user to run.
-
-## Closing review: comment on the spec work package
-
-```markdown
-**[project-manager] Closing**
-- Delivered: ...
-- Went well / to improve: ...
-- Left open: <Bug work packages>
+- Fait : <ce qui a été livré, en 2 ou 3 lignes>. Critères AC-1 à AC-n validés (TEST #<comment-id>), couverture <NN> %.
+- Livrables :
+    - Branche : `<branche>` (dernier commit `<id>`)
+    - Fichiers : <design et contrats dans docs/architecture/, modules principaux>.
+- Points d'attention : <défauts mineurs, limites connues, nouvelles variables d'environnement à documenter>.
+- Attendu : recette par le PO : <comment vérifier, commandes à lancer>, puis merge de la branche.
 ```

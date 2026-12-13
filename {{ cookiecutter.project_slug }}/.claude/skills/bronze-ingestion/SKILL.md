@@ -12,7 +12,7 @@ Bronze keeps the source **as it was received**, so silver can always be rebuilt 
 - Table `s3://bronze/<domain>_<entity>`, module `bronze/<domain>_<entity>.py`.
 - **Text formats (CSV, Excel, HTML) are stored as all-String columns.** Typing belongs to silver. A failed cast must never block ingestion.
 - Already-typed formats (Parquet, JSON, API responses) keep their native types. Nested JSON objects stay as Struct/List columns, or as a JSON string if their shape varies.
-- Keep the source column names. Only fix names Delta rejects (empty, duplicated): suffix them and note it in the implementation notes.
+- Keep the source column names. Only fix names Delta rejects (empty, duplicated): suffix them and note it in the `DELIVERY` comment.
 - Technical columns:
   - `_ingested_at`: timestamp of the run (`add_timestamp_column(df, "_ingested_at")`);
   - `_ingestion_date`: date of `_ingested_at`, the partition column;
@@ -62,7 +62,7 @@ The first bronze table that needs this moves it to `utils/load.py` with tests.
 - **Client**: the stdlib `urllib.request` is enough for JSON APIs. A dedicated HTTP library is a new dependency: it goes through the design and the user's approval.
 - **Secrets**: API keys come from environment variables, read in `utils/config.py` (add the name to `.env.example`, without its value). Never log them or write them in `_source`.
 - **Timeouts** on every request (e.g. 30 s).
-- **Retries** with exponential backoff on network errors, 429 and 5xx (3 to 5 attempts). Honour `Retry-After`. Never retry other 4xx errors: fail with the response body. Pattern (`try` / `except` / `else`, see "Code quality rules" in `CLAUDE.md`):
+- **Retries** with exponential backoff on network errors, 429 and 5xx (3 to 5 attempts). Honour `Retry-After`. Never retry other 4xx errors: fail with the response body. Pattern (`try` / `except` / `else`, see 4.3 in `.claude/rules/coding-rules.md`):
   ```python
   import json
   import time
@@ -74,7 +74,7 @@ The first bronze table that needs this moves it to `utils/load.py` with tests.
 
 
   def fetch_json(url: str, headers: dict[str, str]) -> object:
-      """<numpy docstring, see CLAUDE.md>"""
+      """<numpy docstring, see .claude/rules/coding-rules.md 4.1>"""
       for attempt in range(1, MAX_ATTEMPTS + 1):
           request = urllib.request.Request(url, headers=headers)
           try:
@@ -100,7 +100,7 @@ The first bronze table that needs this moves it to `utils/load.py` with tests.
   ```
   Log the URL without its credentials: an API key passed in the query string goes in a header instead.
 - **Pagination**: follow the API's scheme (page/offset, cursor, `next` link) until exhausted. Guard against infinite loops with a max-page limit that fails loudly.
-- **Rate limits and quotas**: respect them. A paid or quota-limited API beyond sampling is a guardrail: stop and ask.
+- **Rate limits and quotas**: respect them. A paid or quota-limited API beyond sampling is a stop case (`CLAUDE.md` 2.5): post a `QUESTION` and stop.
 - **Extraction window**: for incremental APIs (`updated_since`), the window bounds are part of `_batch_id`. Store the last successful bound in the bronze table (`max` of a column) rather than in a side file.
 - **Raw responses**: one row per API record. Keep the response fields as they are.
 

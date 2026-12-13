@@ -18,7 +18,7 @@ Author: {{ cookiecutter.author }}
 ├─ .gitignore                <- Specifies files and directories ignored by Git (including `.env`).
 ├─ .pre-commit-config.yaml   <- pre-commit hooks: ruff (lint + format), mypy (types), gitleaks (secrets), commitizen (commit messages).
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
-├─ CLAUDE.md                 <- Conventions, team protocol and guardrails shared by all agents.
+├─ CLAUDE.md                 <- Conventions, team protocol and stop cases shared by all agents.
 ├─ config/                   <- Contains configuration files used by the project.
 │   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
 │       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
@@ -110,7 +110,7 @@ The buckets listed in `BUCKETS` (space-separated) are created automatically at s
 
 ### Code quality
 
-The rules followed by the code and by the agents (error handling, logging only, types, test-driven development, coverage, secrets) and the Definition of Done are in `CLAUDE.md` ("Code quality rules"). Tools enforce what they can:
+The rules followed by the code and by the agents (error handling, logging only, types, test-driven development, coverage, secrets) and the Definition of Done are in `CLAUDE.md` (sections 3 to 6). Tools enforce what they can:
 
 | Check | Tool | When |
 |---|---|---|
@@ -132,25 +132,25 @@ Running `claude` in the project starts the **project-manager** agent (set in `.c
 
 | Agent | Role |
 |---|---|
-| `project-manager` | Frames the need with you, writes the spec, coordinates the team, asks you the questions the team can't settle, presents the milestones. |
+| `project-manager` | Takes the ticket you name, checks it is ready, coordinates the team, asks you the questions the team can't settle, hands the work over for acceptance. |
 | `data-architect` | Designs the model, writes the data contracts and ADRs, reviews code conformity. |
 | `data-engineer` | Implements the pipelines from the design and the contracts. |
-| `qa-analyst` | Tests code and data independently, against the spec and the contracts. |
+| `qa-analyst` | Writes the failing tests first, then tests code and data independently, against the ticket and the contracts. |
 
-Workflow: kickoff -> spec -> design -> **J1** (you approve the scope) -> build and tests in parallel -> review and fix loop -> **J2** (you approve the delivery). Small changes take a short track without J1.
+Workflow, one ticket at a time: design and contracts -> failing tests written first -> implementation until they pass -> conformity review -> independent verification -> **your acceptance**. The full status workflow is in `CLAUDE.md` (2.3).
 
-Agents never commit or merge: the J2 dossier proposes commit messages, and you commit and merge.
+Agents commit and push only to the ticket branch (`<type>/<id>-<short-slug>`). They never write to `main` and never merge: you merge during acceptance.
 
 #### OpenProject
 
-Work is tracked in OpenProject, project `{{ cookiecutter.openproject_project }}`. You create a ticket (work package) for each need, then ask the project-manager to take it (`take #123`) or to pick up new tickets. The team works in the ticket:
+Work is tracked in OpenProject, project `{{ cookiecutter.openproject_project }}`. You create a ticket (work package) for each need, with numbered, testable acceptance criteria (`AC-1`, `AC-2`...), then ask the project-manager to take it (`take #123`). Tickets are yours: agents never create tickets or edit their description, they only comment and change statuses.
 
-- the project-manager writes the spec in the ticket's description (below your text), creates the child tasks and bugs, and keeps their statuses up to date;
-- kickoff notes, decisions, the J1/J2 dossiers, implementation notes, conformity reviews and QA reports are posted as comments, each starting with `**[<agent>] <kind>**`.
+- Every exchange between agents is a comment on the ticket, in French, starting with `[<sender> → <recipient>] <TYPE>` (`PLAN`, `DESIGN`, `DELIVERY`, `REVIEW`, `TEST`, `QUESTION`). The format is in `CLAUDE.md` (2.4).
+- The team stops and asks you only in the cases listed in `CLAUDE.md` (2.5).
 
 Only the architecture (designs, data contracts, ADRs) is versioned in `docs/architecture/`.
 
-The agents use the OpenProject MCP server, which must be registered in Claude Code under the name `openproject`, with its URL and API token passed through environment variables (never committed). The default status mapping (New, In progress, In testing, Closed, On hold) is in `CLAUDE.md`: adjust it if your OpenProject workflow uses other statuses.
+The agents use the OpenProject MCP server, which must be registered in Claude Code under the name `openproject`, with its URL and API token passed through environment variables (never committed). The status workflow (OpenProject default statuses) is in `CLAUDE.md`: adjust it if your OpenProject workflow uses other statuses.
 
 To start a session without the project-manager, use `claude --agent <other-agent>` or remove the `agent` key from `.claude/settings.json`.
 

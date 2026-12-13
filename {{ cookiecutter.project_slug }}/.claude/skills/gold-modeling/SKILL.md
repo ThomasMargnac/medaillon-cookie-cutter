@@ -5,14 +5,14 @@ description: How to build gold tables from silver with Polars. Gold tables are u
 
 # Gold modeling
 
-Gold = **business-ready tables, one per need documented in a spec** (a dashboard, an API endpoint, a report). Consumers read them as they are, with no joins and no business logic on their side.
+Gold = **business-ready tables, one per need documented in a ticket** (a dashboard, an API endpoint, a report). Consumers read them as they are, with no joins and no business logic on their side.
 
 ## Rules
 
 - Table `s3://gold/<domain>_<entity>`, module `gold/<domain>_<entity>.py`. Name tables after what they hold (`sales_daily`, `customer_summary`, `fact_orders`, `dim_customer`).
 - Reads from **silver only**, never bronze.
 - One stated **grain** per table, and `KEY` = the grain columns, validated unique before writing.
-- `SCHEMA` copied from the contract. **The columns are a contract with the consumer**: renaming, removing or retyping a column is a breaking change. It needs a contract update, an ADR, and the user's approval after J1.
+- `SCHEMA` copied from the contract. **The columns are a contract with the consumer**: renaming, removing or retyping a column is a breaking change. It needs a contract update, an ADR, and, once the contract is on `main`, the PO's approval (`CLAUDE.md` 2.5).
 - **Write**: `full_load` (overwrite) by default, since gold tables are cheap to recompute. Use a merge only when the contract says so (large history, partial recompute).
 
 ## Shapes
@@ -50,7 +50,7 @@ full_load(df, table_uri, storage_options)
 
 ## Checklist
 
-- [ ] Grain, key and columns match the contract; the consumer need is documented in the spec.
+- [ ] Grain, key and columns match the contract; the consumer need is documented in the ticket.
 - [ ] No join fan-out (`validate="m:1"`) and no unintended row loss.
 - [ ] Metrics checked against a hand-computed example (the qa-analyst will too).
 - [ ] Module registered in `gold/__main__.py`.

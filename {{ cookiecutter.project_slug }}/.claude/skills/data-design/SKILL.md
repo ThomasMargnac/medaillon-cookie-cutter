@@ -7,23 +7,23 @@ description: Templates and modeling rules for the data architect, covering the t
 
 ## Modeling rules for a small project
 
-- The simplest model that meets the spec. Every table states why it exists.
+- The simplest model that meets the ticket. Every table states why it exists.
 - **Bronze**: one table per source entity, faithful to the source. All-String columns for text formats.
 - **Silver**: one table per business entity, at a stated grain, with a business key. Invalid rows go to `<table>_rejected`.
-- **Gold**: one table per documented need in the spec. Choose the shape for the consumer:
+- **Gold**: one table per need documented in the ticket. Choose the shape for the consumer:
   - an aggregate or wide table for one dashboard or one endpoint (the default);
   - facts/dimensions only when several gold needs share the same dimensions.
-- **Write modes** follow the layer conventions in `CLAUDE.md`. Justify any exception in an ADR.
+- **Write modes** follow the layer conventions in `CLAUDE.md` 1.4. Justify any exception in an ADR.
 - **Partitioning**: bronze by `_ingestion_date` (the convention). Elsewhere, partition only when a table exceeds a few million rows and is read by that column. Small Delta tables don't benefit from it.
 - **Incremental processing** (watermark) in silver: only when a full read of bronze becomes slow. Otherwise, merge the full bronze read: it's idempotent and simple.
 - Look at real samples before deciding keys: check that candidate keys are unique and non-null in the data, and write down what you checked.
 
-## Design: `docs/architecture/<spec-id>-design.md`
+## Design: `docs/architecture/<ticket-id>-design.md`
 
-`<spec-id>` is the number of the spec work package in OpenProject, e.g. `docs/architecture/123-design.md`.
+`<ticket-id>` is the number of the ticket (work package) in OpenProject, e.g. `docs/architecture/123-design.md`.
 
 ```markdown
-# #<spec-id> <spec title> — Design
+# #<ticket-id> <ticket title> — Design
 
 ## Flow
 <Diagram in text: source -> bronze.x -> silver.y -> gold.z>
@@ -59,7 +59,7 @@ The module table is what lets the data-engineer and the qa-analyst work in paral
 
 - Description: <what one row represents>
 - Owner: data-architect
-- Status: draft | approved (J1, YYYY-MM-DD)
+- Status: draft (ticket #<id>) | on main (merged YYYY-MM-DD)
 - Location: s3://<layer>/<domain>_<entity>
 - Grain: one row per <...>
 - Primary / unique key: <columns>
