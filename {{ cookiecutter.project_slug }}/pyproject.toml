@@ -9,16 +9,25 @@ readme = "README.md"
 requires-python = ">=3.13,<4.0"
 dependencies = [
     "deltalake>=1.2.0",
-    "python-dotenv>=1.2.1",
-    "pre-commit>=4.3.0",
-    "commitizen>=4.9.1",
     "polars>=1.36.1",
     "pyarrow>=23.0.0",
-    "pytest>=9.0.2",
-    "pytest-lazy-fixtures>=1.4.0",
-    "pytest-cov>=7.1.0",
-    "mypy>=2.4.1"
+    "python-dotenv>=1.2.1",
 ]
+
+[dependency-groups]
+dev = [
+    "commitizen>=4.9.1",
+    "mypy>=2.4.1",
+    "pre-commit>=4.3.0",
+    "pytest>=9.0.2",
+    "pytest-cov>=7.1.0",
+    "pytest-lazy-fixtures>=1.4.0",
+]
+
+[tool.poetry]
+# [dependency-groups] (PEP 735) is read from Poetry 2.2 on: older versions
+# would silently skip the dev group.
+requires-poetry = ">=2.2"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
