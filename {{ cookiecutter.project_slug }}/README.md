@@ -14,7 +14,7 @@ Author: {{ cookiecutter.author }}
 │   ├─ agents/                          <- project-manager (main agent), data-architect, data-engineer, qa-analyst.
 │   ├─ settings.json                    <- Makes project-manager the default agent of Claude Code sessions.
 │   └─ skills/                          <- Document templates, layer conventions, testing and review checklists.
-├─ .env.example              <- Lists the environment variables the project expects, without values. Copy it to `.env`.
+├─ .env.example              <- Lists the environment variables the project expects, with defaults for non-secret ones. Copy it to `.env`.
 ├─ .gitignore                <- Specifies files and directories ignored by Git (including `.env`).
 ├─ .pre-commit-config.yaml   <- pre-commit hooks: ruff (lint + format), mypy (types), gitleaks (secrets), commitizen (commit messages).
 ├─ .venv/                    <- Local Python virtual environment (not versioned).
@@ -57,22 +57,20 @@ source .venv/bin/activate   # On Linux/Mac
 
 ### Environment variables
 
-Before running the project, configure your environment variables. `.env.example` lists them, without values.
+Before running the project, configure your environment variables. `.env.example` lists them, with working defaults for the non-secret ones; the secrets are left empty.
 1. Copy the example file:
 ```bash
 cp .env.example .env
 ```
-2. Edit `.env` with your own configuration values. `.env` is git-ignored: never commit it, and never put a value in `.env.example` (gitleaks blocks commits that contain secrets).
+2. Edit `.env`: fill in `S3_ACCESS_KEY` and `S3_SECRET_KEY`, and change the other values if needed. `.env` is git-ignored: never commit it, and never put a secret in `.env.example` (gitleaks blocks commits that contain secrets).
 
-The code loads `.env` when `ENV=dev` (the default), and Docker Compose reads it automatically. When you add a variable, add its name to `.env.example` and describe it below.
+The code loads `.env` when `ENV=dev` (the default), and Docker Compose reads it automatically. When you add a variable, add it to `.env.example` (with a default value if it isn't a secret, empty otherwise) and describe it below.
 
 | Variable          | Description                                                                                                   | Example                |
 |-------------------|---------------------------------------------------------------------------------------------------------------|------------------------|
-| `RUSTFS_VERSION`  | Tag of the [`rustfs/rustfs`](https://hub.docker.com/r/rustfs/rustfs) Docker image                             | `latest`               |
 | `S3_ACCESS_KEY`   | Access key (username) of the RustFS admin account, also used by the code to authenticate against S3           | `admin`                |
 | `S3_SECRET_KEY`   | Secret key (password) of the RustFS admin account                                                             | *(strong password)*    |
 | `S3_SERVER_NAME`  | Hostname of the RustFS server: used as its container name and to build the S3 endpoint `http://<name>:9000`. Hostname only, no protocol or port | `rustfs` |
-| `AWS_CLI_VERSION` | Tag of the [`amazon/aws-cli`](https://hub.docker.com/r/amazon/aws-cli) Docker image used to create the buckets | `latest`               |
 | `BUCKETS`         | Space-separated list of buckets to create at startup. Names must be lowercase, 3–63 characters, letters, digits, `-` and `.` only | `"bronze silver gold"` |
 
 > `S3_SECRET_KEY` should be a long random string. Use the following command to generate one:
@@ -81,7 +79,7 @@ The code loads `.env` when `ENV=dev` (the default), and Docker Compose reads it 
 > openssl rand -hex 32
 > ```
 
-> Pin `RUSTFS_VERSION` and `AWS_CLI_VERSION` to specific versions for reproducible environments.
+> The Docker images ([`rustfs/rustfs`](https://hub.docker.com/r/rustfs/rustfs), [`amazon/aws-cli`](https://hub.docker.com/r/amazon/aws-cli)) are pinned to specific versions in `docker-compose.yaml` for reproducible environments: avoid `latest`, and upgrade them deliberately.
 
 ### Run the project
 
