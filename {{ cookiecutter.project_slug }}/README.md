@@ -32,10 +32,8 @@ Author: {{ cookiecutter.author }}
 │   ├─ gold/                            <- Gold layer: business-ready, usage-oriented tables.
 │   └─ utils/                           <- Utility modules and helper functions reused across layers.
 ├─ tests/                    <- All test suites for the project.
-│   ├─ fixtures/                        <- Small anonymized sample files.
 │   ├─ unit/                            <- Unit tests of transformations.
-│   ├─ integration/                     <- Pipeline chains on fixtures, Delta tables in a temporary directory.
-│   └─ data_quality/                    <- Checks on the real tables (read-only, needs RustFS).
+│   └─ integration/                     <- Pipeline chains on fixtures, Delta tables in a temporary directory.
 ├─ docker-compose.yaml       <- Docker Compose file for orchestrating local services.
 ├─ poetry.lock               <- Lock file ensuring dependency version consistency.
 ├─ pyproject.toml            <- Project metadata, dependencies, and ruff, mypy, pytest and coverage settings.
@@ -104,7 +102,6 @@ The buckets listed in `BUCKETS` (space-separated) are created automatically at s
 .venv/bin/python -m {{ cookiecutter.project_slug }}          # bronze -> silver -> gold (RustFS must be running)
 .venv/bin/python -m {{ cookiecutter.project_slug }}.silver   # a single layer
 .venv/bin/pytest tests/unit tests/integration --cov   # unit + integration tests with coverage (no Docker needed)
-.venv/bin/pytest tests/data_quality             # data quality tests on the produced tables
 .venv/bin/pre-commit run --all-files            # ruff lint + format, mypy, gitleaks
 ```
 
