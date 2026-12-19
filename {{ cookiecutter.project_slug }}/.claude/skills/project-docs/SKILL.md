@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: Templates for the PLAN comments the project manager posts on the OpenProject ticket, which cover starting the work, putting the ticket On hold with the question for the PO, recording the PO's decision, answering a QUESTION, and handing over for acceptance. Use before posting any PLAN comment.
+description: Templates for the PLAN comments the project manager posts on the OpenProject ticket, which cover starting the work with its scope, putting the ticket On hold with the question for the PO, recording the PO's decision, answering a QUESTION, reframing a loop that doesn't converge, and handing over for acceptance. Use before posting any PLAN comment.
 ---
 
 # PLAN comments
@@ -18,16 +18,22 @@ Every comment follows the template in `CLAUDE.md` 2.4, **in French**: header, th
 - Livrables :
     - Branche : `<type>/<id>-<short-slug>` (à créer par le Data Architect)
     - Fichiers : —
-- Points d'attention : <contraintes, risques, tables existantes concernées>.
+- Points d'attention :
+    - Périmètre : <couches et tables à créer ou modifier>.
+    - Hors périmètre : <ce que le ticket ne couvre pas>.
+    - Existant concerné : <contrats, ADR et modules existants à lire, avec leur `Downstream`> ou —
+    - Risques : <par AC-n : clé, dédoublonnage, incrémental, données personnelles, changement cassant possible>.
 - Attendu : design, contrats et ADR si structurant, puis `DESIGN` au QA Analyst.
 ```
+
+Fill `Existant concerné` from what you found in `docs/architecture/` and `src/`, and the decisions `D<n>` of earlier tickets that bear on this one: the data-architect starts from it.
 
 ## DoR not met, or a question for the PO (status `On hold`)
 
 ```markdown
 [Project Manager → Project Manager] PLAN — En attente du PO : <motif en quelques mots>
 
-- Fait : <ce qui bloque : DoR incomplète, QUESTION #<comment-id>, action destructive/coûteuse/cassante, blocage externe, 2e Test failed>.
+- Fait : <ce qui bloque : DoR incomplète, QUESTION #<comment-id>, action destructive/coûteuse/cassante, blocage externe, 2e Test failed, 3e REVIEW KO (avec l'historique des itérations)>.
 - Livrables :
     - Branche : `<branche>` (commit `<id>`) ou —
     - Fichiers : —
@@ -61,6 +67,23 @@ Every answer from the PO is recorded here, numbered `D1`, `D2`... in the ticket.
 - Attendu : <reprise>.
 ```
 
+## Reframing a loop that doesn't converge (status unchanged)
+
+Post it on the 2nd `REVIEW` KO, or when the same point or the same `QUESTION` comes back. List only the recurring points, each with the document that defines the expected behaviour: the agent fixes those, nothing else.
+
+```markdown
+[Project Manager → <agent>] PLAN — Recadrage : <motif en quelques mots>
+
+- Fait : itération <n>. Points récurrents :
+    1. <point> — attendu : <comportement attendu>. Source : <contrat, design, ADR, D<n>>. Vu dans : REVIEW #<comment-id>, REVIEW #<comment-id>.
+    2. …
+- Livrables :
+    - Branche : `<branche>` (dernier commit `<id>`)
+    - Fichiers : <fichiers concernés>.
+- Points d'attention : déjà tenté : <corrections des itérations précédentes et pourquoi elles n'ont pas suffi>. Prochaine itération KO → `On hold` et question au PO.
+- Attendu : <corriger ces points uniquement>, puis `DELIVERY` au <destinataire>.
+```
+
 ## Ready for acceptance (status `Tested`)
 
 Post it only once the Definition of Done in `CLAUDE.md` 6 is checked.
@@ -72,6 +95,6 @@ Post it only once the Definition of Done in `CLAUDE.md` 6 is checked.
 - Livrables :
     - Branche : `<branche>` (dernier commit `<id>`)
     - Fichiers : <design et contrats dans docs/architecture/, modules principaux>.
-- Points d'attention : <défauts mineurs, limites connues, nouvelles variables d'environnement à documenter>.
+- Points d'attention : <défauts mineurs, limites connues, nouvelles variables d'environnement à documenter>. Déroulé : <n> REVIEW (dont <n> KO), <n> TEST de vérification, décisions D1 à D<n>. Risques résiduels : <…> ou aucun.
 - Attendu : recette par le PO : <comment vérifier, commandes à lancer>, puis merge de la branche.
 ```

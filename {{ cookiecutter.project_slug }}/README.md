@@ -127,7 +127,7 @@ Running `claude` in the project starts the **project-manager** agent (set in `.c
 
 | Agent | Role |
 |---|---|
-| `project-manager` | Takes the ticket you name, checks it is ready, coordinates the team, asks you the questions the team can't settle, hands the work over for acceptance. |
+| `project-manager` | Takes the ticket you name, checks it is ready, runs the team autonomously and checks every handoff before the next step, asks you only the questions the team can't settle (stop cases in `CLAUDE.md` 2.5), hands the work over for acceptance. |
 | `data-architect` | Designs the model, writes the data contracts and ADRs, reviews code conformity. |
 | `data-engineer` | Implements the pipelines from the design and the contracts. |
 | `qa-analyst` | Writes the failing tests first, then tests code and data independently, against the ticket and the contracts. |
