@@ -47,7 +47,7 @@ When a second table needs a helper, move it to `utils/` with a docstring (see 4.
 
 - **Environment variables only.** Credentials and the endpoint come only from environment variables. `utils.config` reads them and exposes `STORAGE_OPTIONS`: use it, never build your own.
 - **`.env`:** loaded only when `ENV=dev` (the default). Never commit it.
-- **No credentials needed** for unit and integration tests, which run on local Delta tables in `tmp_path` with `storage_options=None`. Only `tests/data_quality` and pipeline runs need RustFS.
+- **No credentials needed** for unit and integration tests, which run on local Delta tables in `tmp_path` with `storage_options=None`. Only pipeline runs need RustFS.
 
 ## 2. Team protocol
 ### 2.1. Core rules
