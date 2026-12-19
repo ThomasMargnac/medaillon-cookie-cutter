@@ -69,7 +69,7 @@ When the ticket touches a table whose contract is already on `main`:
 
 **Review** (on a `DELIVERY` addressed to you)
 - Run the `conformity-review` skill. Decide:
-  - **conform** when the code implements the contracts and the design, the tools pass, and nothing in "Non-conformity" or "Should fix" is left → `REVIEW` to QA Analyst and set `Developed`;
+  - **conform** when the code implements the contracts and the design, the tools pass, and no "Non-conformity" or "Should fix" is left on either axis (Spec, Standards); judgement calls don't block → `REVIEW` to QA Analyst and set `Developed`;
   - **not conform** otherwise → `REVIEW` to Data Engineer, the status stays `In progress`;
   - a case the documents don't cover is a gap in your design, not a code defect: fix the design if it is technical (new commit on `docs/architecture/`), or post a `QUESTION` if it is a business rule.
 
