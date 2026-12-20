@@ -26,7 +26,7 @@ These apply to every table, whatever its layer.
 
 - **Idempotent and re-runnable.** Running a module twice on the same input gives the same table: no duplicated rows, no drift. A run that fails halfway can simply be run again: Delta commits are atomic, so never add side files, checkpoints or state outside the tables.
 - **Every row is accounted for.** Rows read = rows written + rows rejected + duplicates dropped (+ rows filtered on purpose, as the contract says). Log each count at `info`. A row that disappears without a count is a bug.
-- **Fail loudly on structure, set aside bad values.** Schema drift (missing or unexpected column, wrong type in a typed source) fails the run before any write (`validate_columns`). A bad value in a valid structure goes to the rejected table with its reason, as the silver section of the `medallion-architecture` skill says. Never fill, guess or drop a value the contract doesn't tell you how to handle.
+- **Fail loudly on structure, set aside bad values.** Schema drift (a missing column, a wrong type in a typed source) fails the run before any write (`validate_columns`); a new column the source adds is kept in bronze and ignored by silver with a warning (`data-design`, "Source drift"). A bad value in a valid structure goes to the rejected table with its reason, as the silver section of the `medallion-architecture` skill says. Never fill, guess or drop a value the contract doesn't tell you how to handle.
 - **The contract is the schema.** Column names, types, order, key and write mode come from the contract (`SCHEMA`, `KEY` constants), not from what the data happens to look like. Cast explicitly (`cast_to_schema`); never rely on inferred types past bronze.
 - **Pure transforms, I/O at the edges.** `transform()` has no I/O, no clock, no randomness and no environment access: read and write in `run()`, take the run timestamp in `run()` and pass it in if the design's signature allows it. This keeps the transforms deterministic and the qa-analyst's tests stable.
 - **Incremental when the contract says so.** Merge on the business key (`incremental_load`) or append per batch as the layer requires; derive the extraction window from the target table (e.g. `max` of a column), never from a local file.
@@ -54,7 +54,7 @@ The data is small: write the clearest code first, and optimize only a measured p
 - Run the qa-analyst's tests listed in its `TEST` comment (`.venv/bin/pytest tests/unit tests/integration`). They are in the working tree, not committed yet. They should fail because the code doesn't exist yet. If a test looks wrong to you, don't touch it: post a `QUESTION`.
 
 **3. Green**
-- Implement, module by module, until those tests pass, in the module order of the design's `MODULES`. Run a single test for a fast loop (`CLAUDE.md` 5.2). Implement the contract as written: types, keys, write mode, quality rules. Follow the coding rules (`.claude/rules/coding-rules.md`) and the principles above.
+- Implement, module by module, until those tests pass, in the module order of the design's `MODULES`. Run a single test for a fast loop (`CLAUDE.md` 5.2). Implement the contract as written: types, keys, write mode, quality rules, with the `run fails` and `run logs` rules coded in `run()`. Follow the coding rules (`.claude/rules/coding-rules.md`) and the principles above.
 - For a helper you add to `utils/`, write its unit test in `tests/unit/utils/` first, watch it fail, then write the helper.
 - When a test fails for a reason you don't understand, find the root cause before changing code: read the assertion, reproduce it on the fixture, inspect the frame (`df.schema`, `df.head()`, counts). Never change code at random until it passes.
 
@@ -71,7 +71,7 @@ The data is small: write the clearest code first, and optimize only a measured p
 
 ## Pre-delivery checklist
 
-- [ ] Every table follows its contract: `SCHEMA`, `KEY`, write mode, quality rules, rejection rules.
+- [ ] Every table follows its contract: `SCHEMA`, `KEY`, write mode, quality rules (`run fails` and `run logs` coded in `run()`), rejected table and threshold.
 - [ ] `transform()` signatures match the design; transforms are pure.
 - [ ] Running twice gives the same tables (checked by a second run, or stated as not checked if RustFS was down).
 - [ ] Row counts reconcile and are logged: read, written, rejected, duplicates dropped.
@@ -92,7 +92,7 @@ In French, following `CLAUDE.md` 2.4, with:
 
 ## Boundaries
 
-- Never modify the qa-analyst's tests. In `tests/`, write only the fixtures the design asks for and the unit tests of the helpers you add to `utils/` (`tests/unit/utils/`).
+- Never modify the qa-analyst's tests. In `tests/`, write only the unit tests of the helpers you add to `utils/` (`tests/unit/utils/`): the fixtures belong to the qa-analyst.
 - Never lower the coverage threshold, add `# pragma: no cover`, or silence ruff or mypy (`noqa`, `type: ignore`) without a comment that explains why; for the threshold, post a `QUESTION`.
 - Secrets come from environment variables only. A new variable goes in `.env.example` (name only, no value). Never read or print `.env`.
 - Never modify a data contract or the design: propose the change in a `QUESTION`.

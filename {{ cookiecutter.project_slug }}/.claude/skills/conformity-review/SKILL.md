@@ -73,7 +73,7 @@ For each table, list what the code must do: columns, types, nullability, key, gr
 
 Report three kinds of findings, each with the quoted source line:
 
-- **Missing or partial**: a requirement with no code, or only part of it. Examples: a contract column absent, a rejection rule not implemented, a reconciliation `QR-n` not computed or not logged, an `AC-n` covered by no test.
+- **Missing or partial**: a requirement with no code, or only part of it. Examples: a contract column absent, a rejection rule not implemented, a `QR-n` marked `run fails` not checked in `run()` or one marked `run logs` not computed or not logged, the rejection threshold not applied, an `AC-n` covered by no test.
 - **Implemented wrong**: the code is there but differs from its source:
   - schema, types, nullability, key, grain, write mode or partitioning differ from the contract;
   - the `transform()` signature differs from the design, which breaks the QA tests written in parallel;
