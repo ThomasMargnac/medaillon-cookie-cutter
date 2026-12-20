@@ -63,7 +63,7 @@ Names: table `<layer>.<domain>_<entity>` -> `s3://<layer>/<domain>_<entity>`, mo
 - Hardcoded endpoints or credentials: `STORAGE_OPTIONS` and environment variables only.
 - Collecting a whole table to count it or to read one column; row-wise Python (`map_elements`, `iter_rows`); pandas or Spark.
 - `vacuum`, or any delete or overwrite of existing data, without the PO's go-ahead (stop case, `CLAUDE.md` 2.5).
-- Partitioning a table the contract doesn't partition (bronze: `_ingestion_date`; elsewhere only with an ADR, `data-design`).
+- Partitioning a table the contract doesn't partition (bronze: `_ingestion_date`; elsewhere only when the contract's `Partitioning` says so, `data-design`).
 
 ## Anatomy of a table module
 
@@ -277,13 +277,13 @@ incremental_load(valid, table_uri, predicate, storage_options)
 
 - **Rejected table**: the bronze columns as read (technical columns included) plus `_reject_reason`, written with the same batch replace as bronze, so re-runs don't duplicate them. It is described in the silver contract's `Rejected table` section.
 - **A missing or retyped column** fails the run before any write. Rejection is for bad values, not a broken structure. An unexpected bronze column is not drift for silver: it is dropped at step 7 with a warning.
-- **Rejection rate**: fail before any write above the contract's threshold (5 % of the rows read by default). Bad data must not flow silently.
+- **Rejection rate**: fail before any write above the contract's `Threshold`. Bad data must not flow silently.
 - A merge doesn't delete rows that disappeared from the source. If deletions matter, the contract says how (soft-delete flag, periodic overwrite).
 - Log rows read, valid, rejected, duplicates dropped and written.
 
 ### Incremental processing (when the design asks for it)
 
-By default silver reads the whole bronze table and merges: idempotent and simple. When that becomes slow, the design (with an ADR) switches to a watermark taken **from the target table**, never from a side file. Silver must then carry `_ingested_at`:
+By default silver reads the whole bronze table and merges: idempotent and simple. When that becomes measurably slow, the design switches to a watermark taken **from the target table**, never from a side file. Silver must then carry `_ingested_at`:
 
 ```python
 target_exists = DeltaTable.is_deltatable(table_uri, storage_options=storage_options)

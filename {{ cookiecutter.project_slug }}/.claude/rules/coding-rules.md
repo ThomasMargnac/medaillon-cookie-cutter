@@ -22,7 +22,7 @@ Every function and method in `src/`, public or private, has a numpy-style docstr
 - **Returns**: the return type, followed by an indented description of what is returned. Omit this section when the function returns `None`.
 - **Raises**: one entry per exception that the function raises itself or lets through on purpose, with what triggers it. Omit this section when the function raises nothing explicitly.
 - Keep the docstring up to date when the signature or behaviour changes.
-- Test functions in `tests/` don't follow this template. Their docstring names the acceptance criteria (`AC-n`) they cover.
+- Test functions in `tests/` don't follow this template. Their docstring names the acceptance criteria (`AC-n`) and quality rules (`QR-n`) they cover (`data-testing` skill, "Naming").
 
 **Checked by**: ruff checks missing docstrings on public functions, the section format, the first line, and that every parameter is documented. It doesn't check private functions (`_name`), the content of `Returns` and `Raises`, or the types. The data-architect checks those.
 

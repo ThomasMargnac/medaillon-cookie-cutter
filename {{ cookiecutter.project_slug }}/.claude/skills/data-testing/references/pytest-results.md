@@ -32,6 +32,6 @@ Read the error before touching anything. The expected value is never moved towar
 | Same, or `ImportError` on a name the design defines | Verification | The code doesn't match the design | Defect, quoting the design |
 | `AssertionError` from `assert_frame_equal` or a rule check | Verification | Code defect or contract ambiguity | Diagnose and classify ([test-comment.md](test-comment.md), "Severities") |
 | A test passes, fails on reruns or depends on the test order | Any | Non-determinism: row order, clock, shared path | In the test (no `check_row_order=False`, a shared target, no fixed `run_ts`), fix it. In the code (`unique` with `keep="any"`, a merge on a non-unique key), it's a defect |
-| A test passes before the code exists | Red | The test tests nothing | Rewrite it (mutation check) |
+| A test passes before the code exists | Red | The test tests nothing | Rewrite it (`SKILL.md`, "Assertions that catch wrong code") |
 
 "Fix the test" is the qa-analyst's job. The data-engineer never edits a qa-analyst test: when one looks wrong, it posts a `QUESTION` naming the test and the document it contradicts.

@@ -4,7 +4,7 @@ In French, following the template in `CLAUDE.md` 2.4, with the sections below af
 
 - **Red step**: to Data Engineer, with the matrix and the failing tests. The status stays `In progress`.
 - **Answer to a contested test**: to Data Engineer, a new red-step iteration. The status stays `In progress`.
-- **Verification**: to Project Manager. Set `Tested` (every criterion OK, no blocking or major defect) or `Test failed`.
+- **Verification**: to Project Manager. Set `Tested` (every criterion OK, no blocking defect) or `Test failed`.
 
 Cite **exact test names** (`test_silver_shop_orders_qr2_amount_zero_kept`), never a file or an area ("tests silver"). A requirement with no test gets a `Non couvert` row with the reason. It is never left out. Every figure is measured on the commit named in the comment; what didn't run is said, never estimated.
 
@@ -21,9 +21,10 @@ Cite **exact test names** (`test_silver_shop_orders_qr2_amount_zero_kept`), neve
 - Attendu : implémentation jusqu'au vert, sans modifier les tests.
 
 ### Matrice de tests
-| Exigence | Cas | Technique | Niveau | Test |
-|---|---|---|---|---|
-| QR-2 (silver.shop_orders) | amount_eur = 0 conservé | Valeurs limites | unit | test_silver_shop_orders_qr2_amount_zero_kept |
+| Exigence | Cas | Test |
+|---|---|---|
+| QR-2 (silver.shop_orders) | amount_eur = 0 conservé | test_silver_shop_orders_qr2_amount_zero_kept |
+| QR-5 (silver.shop_orders) | entre 1 000 et 50 000 lignes par exécution | Non couvert : règle `test only` que seules les données réelles peuvent montrer |
 
 ### Tests en échec
 | Test | Raison de l'échec |
@@ -87,6 +88,15 @@ Leave out "Défauts des itérations précédentes" in the first iteration.
 
 ## Severities
 
-- **bloquant**: wrong data, or a row lost without a count, in **any** layer; a non-idempotent run; a crash; a regression (a test that passed before now fails); a secret found by gitleaks; personal data in a log or in gold when the contract excludes it.
-- **majeur**: a contract rule violated without losing or corrupting data (a type, a `_reject_reason`, a `run fails` rule checked after the write), an acceptance criterion not met, coverage under 80 %, a mypy error in `src/`.
-- **mineur**: cosmetic, a log or a message, no effect on the data. Listed in `Points d'attention`; doesn't prevent `Tested`.
+Two levels. A defect either prevents `Tested` or it doesn't.
+
+- **bloquant**: sets `Test failed`. Any of:
+  - wrong data, or a row lost without a count, in **any** layer;
+  - a non-idempotent run, a crash, a regression (a test that passed before now fails);
+  - a contract rule violated, even without data lost (a type, a `_reject_reason`, a `run fails` rule checked after the write);
+  - an acceptance criterion not met;
+  - personal data in a log, or in gold when the contract excludes it; a secret found by gitleaks;
+  - coverage under 80 %, or pre-commit failing on `src/` (ruff, mypy).
+- **mineur**: no effect on the data, the contracts or the Definition of Done (a log message, a name, a docstring). Listed in `Points d'attention`; doesn't prevent `Tested`.
+
+In the `Défauts` table, list first the blocking defects that touch the data (wrong, lost, exposed): they are fixed first.

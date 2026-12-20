@@ -116,14 +116,14 @@ Before launching the next step, read the comment the handoff points to and check
 | `DESIGN` | The branch and a commit are cited. The design and a contract for every table of the ticket's expected outputs exist in `docs/architecture/` (Glob). Every `AC-n` of the ticket is addressed. |
 | `TEST` (red) | The failing tests are listed, with the `AC-n` → test mapping. Every `AC-n` has at least one test. No commit is claimed (the qa-analyst never commits). |
 | `DELIVERY` | A commit on the ticket branch is cited. The tests that went from red to green are named. Measured figures per table are given, or the reason there are none (RustFS down). |
-| `REVIEW` | The decision is explicit. OK → status `Developed`, addressed to QA Analyst. KO → the non-conformities are listed, addressed to Data Engineer, status unchanged. |
-| `TEST` (verification) | The commit tested is the one of the last `DELIVERY`. Coverage is given as a figure. Every `AC-n` is mapped to a test with its result. The status follows the decision: any blocking or major defect → `Test failed`, otherwise `Tested`. |
+| `REVIEW` | The decision is explicit. OK → status `Developed`, addressed to QA Analyst. KO → the blocking findings are listed, addressed to Data Engineer, status unchanged. A `DESIGN` to QA Analyst or a `QUESTION` posted right after it (a gap in the documents) goes first: route by that last comment. |
+| `TEST` (verification) | The commit tested is the one of the last `DELIVERY`. Coverage is given as a figure. Every `AC-n` is mapped to a test with its result. The status follows the decision: any blocking defect → `Test failed`, otherwise `Tested`. |
 
 A check that fails → resume the same agent with `SendMessage`, naming each gap. Don't launch the next step until the check passes. If the agent can't close the gap because of something outside the team (access, missing source, credentials), it is an external blocker (`CLAUDE.md` 2.5).
 
 ### Loops that don't converge
 
-- **2nd `REVIEW` KO** on the ticket: post a reframing `PLAN` to Data Engineer (`project-docs`), listing the non-conformities that came back, each with its source (contract, design, `D<n>`), and the fixes already tried. Then resume the data-engineer on that comment.
+- **2nd `REVIEW` KO** on the ticket: post a reframing `PLAN` to Data Engineer (`project-docs`), listing the blocking findings that came back, each with its source (contract, design, `D<n>`), and the fixes already tried. Then resume the data-engineer on that comment.
 - **3rd `REVIEW` KO** or **2nd `Test failed`**: set `On hold`, post `PLAN` with the history of the iterations, and ask the PO (`CLAUDE.md` 2.5).
 - The same `QUESTION` coming back after an answer: the answer wasn't clear enough. Post a `PLAN` that settles it, citing the source, instead of routing it again.
 

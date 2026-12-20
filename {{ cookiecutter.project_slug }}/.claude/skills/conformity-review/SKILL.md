@@ -1,33 +1,44 @@
 ---
 name: conformity-review
-description: Two-axis review of the data engineer's code on the ticket branch, run by the data architect. Spec checks that the code implements the ticket, the design and the data contracts, no less and no more. Standards checks that it follows CLAUDE.md, the coding rules and the medallion conventions. The result is posted as a REVIEW comment on the OpenProject ticket. Use on a DELIVERY addressed to the data architect, on a re-review after a fix, or to arbitrate a technical disagreement.
+description: Two-axis review of the data engineer's code on the ticket branch, run by the data architect. Spec checks that the code does what the ticket, the design and the data contracts ask, no less and no more. Standards checks the team rules that no tool enforces (coding rules, medallion conventions, credentials, Git). Findings are Bloquant or Mineur, and the result is posted as a REVIEW comment on the OpenProject ticket. Use on a DELIVERY addressed to the data architect, first review or re-review after a fix.
 ---
 
 # Conformity review
 
-You review the code on two axes and report them separately:
+You check that the delivered code matches the documents, on two axes reported separately:
 
-- **Spec**: does the code implement what the ticket, the design and the contracts ask for, no less and no more?
-- **Standards**: does the code follow the team's rules (`CLAUDE.md`, `.claude/rules/coding-rules.md`, the `medallion-architecture` skill)?
+- **Spec**: the code does what the ticket, the design and the contracts ask, no less and no more.
+- **Standards**: the code follows the team rules that no tool checks.
 
-A change can pass one axis and fail the other: clean, well-logged code that writes the wrong grain, or a correct table built around a silenced exception. Reviewed in one pass, one axis masks the other. Keep them apart from the first step to the comment.
+A change can pass one axis and fail the other: clean code that writes the wrong grain, or the right table built around a silenced error. Reviewed in one pass, one axis masks the other, so keep them apart from step 3 to the comment.
 
-You are read-only on `src/` and `tests/`: you describe problems, and the data-engineer fixes them.
+The review doesn't redo what another role or a tool checks:
+- whether each `AC-n` and `QR-n` has a test, and whether the data meet them: the qa-analyst, at verification;
+- whether the `DELIVERY` comment is complete: the project-manager, at the handoff check;
+- what ruff, mypy, gitleaks and pytest check: the tools, in step 2. A tool failure is the finding; don't report its content again by hand.
+
+You are read-only on `src/` and `tests/`: you describe, the data-engineer fixes.
 
 ## Findings
 
-Every finding has:
+Each finding gives:
 - a `file:line`;
-- its **source**: the line it violates, quoted, from the ticket, the design or a contract (Spec), or the rule and its file and section (Standards);
-- a concrete **scenario**: the input that leads to a wrong result, or the situation where the rule bites;
+- its **source**: the quoted line of the ticket, a `D<n>`, the design or a contract (Spec), or the rule with its file and section (Standards: `coding-rules.md` 4.3, `CLAUDE.md` 1.5, `medallion-architecture` > Silver);
+- a **scenario**: the input or the situation where it goes wrong;
 - a **fix**, in one line.
 
-And a severity:
-- **Non-conformity** (blocking): data wrong or lost, a contract broken, a guardrail crossed.
-- **Should fix** (blocking): the data is right, but a rule is broken in a way that will cost later (errors, logs, docs, tests).
-- **Judgement call** (not blocking): a smell from the baseline in step 4, labelled "possible <smell>", never presented as a violation. At most three per review. The data-engineer may decline one with a reason, and you don't raise it again.
+A remark with no source is not a finding. Neither is a request for an abstraction, a base class, a framework, performance work, or anything beyond the design.
 
-"Could be cleaner" with no source and no scenario is not a finding. Don't report by hand what a tool already flags: the tool failure is the finding.
+Two severities, the same as the qa-analyst's (`data-testing`, `references/test-comment.md`):
+
+- **Bloquant**: the code goes back to the data-engineer.
+  - Every Spec finding: the code doesn't do what a document says.
+  - Data wrong, lost or not counted, in any layer.
+  - A run that isn't idempotent, that may never end (a retry without a bound), or a table missing from its layer's `MODULES`.
+  - An error silenced (`coding-rules.md` 4.3): caught without being re-raised or routed to `_rejected`, or only logged when the run should stop.
+  - A guardrail crossed: a secret or personal data in code, tests, logs or `.env.example`; an undeclared dependency; data deleted or overwritten; a commit outside the ticket branch; a qa-analyst test skipped, emptied or deleted, the coverage threshold lowered or `# pragma: no cover` added.
+  - A tool that fails (step 2).
+- **Mineur**: no effect on the data, the contracts or the run. Examples: a docstring, a log level or wording, a `try` wider than needed, an `Any`, `noqa` or `type: ignore` without its reason, a name. When the review is not conform, the data-engineer fixes them with the blocking ones. When it is conform, they go in `Points d'attention`, and the project-manager passes them on to the PO at handover.
 
 ## Process
 
@@ -45,143 +56,93 @@ git diff --stat main...HEAD
 ```
 
 - **First review**: the diff is `git diff main...HEAD`.
-- **Re-review** (iteration N > 1): the fix is `git diff <commit of the previous REVIEW>..HEAD`. Review it, then check each finding of the previous `REVIEW`. Run the tools on the whole branch anyway.
+- **Re-review**: the diff is `git diff <commit of the previous REVIEW>..HEAD`. Review it, then check each finding of the previous `REVIEW`.
 
-If the commit isn't on the pushed branch, the diff is empty, or `src/` or `tests/` hold uncommitted or untracked files, stop here. Post a `REVIEW` "not conform" with that single finding: code that wasn't delivered isn't worth reviewing.
+If the commit isn't on the pushed branch, the diff is empty, or `src/` or `tests/` hold uncommitted or untracked files, stop here: post a `REVIEW` "non conforme" with that single finding.
 
 ### 2. Run the tools
 
+On the whole branch, first review or re-review:
+
 ```bash
 .venv/bin/pre-commit run --all-files
-.venv/bin/pytest tests/unit tests/integration --cov --cov-report=term-missing
+.venv/bin/pytest tests/unit tests/integration --cov
 ```
 
-- A failing test that names an `AC-n` or a `QR-n` is a Spec non-conformity. Any other failing test is a Standards non-conformity.
-- A pre-commit failure (ruff, mypy, gitleaks) is a Standards finding: a non-conformity for gitleaks, should fix otherwise.
-- Keep the `Missing` column of the coverage report for step 4.
+If either fails, stop here: post a `REVIEW` "non conforme" listing each failing hook or test in one line. Code that doesn't pass its own checks isn't ready to be read.
 
 ### 3. Spec pass
 
-**Write the expectations before you read the diff.** Read the sources, in this order of authority:
+**Write the expectations before you read the diff.** If you read the code first, you end up checking it against itself. Read the sources, in this order of authority:
 
 1. the ticket description: the `AC-n` and the scope;
 2. the PO's decisions (`D<n>` in the `PLAN` comments);
 3. the design (`docs/architecture/<ticket-id>-design.md`);
 4. the contracts of the tables involved, and the ADRs.
 
-For each table, list what the code must do: columns, types, nullability, key, grain, write mode, partitioning, rejection rules, each `QR-n`, the `transform()` signature, and the module's place in `MODULES`. Only then read the diff against that list. If you read the code first, you end up checking it against itself.
+For each table, list what the code must do: columns, types, nullability, key, grain, write mode, partitioning, rejection rules and threshold, each `QR-n` marked `run fails` or `run logs` (coded in `run()`), the `transform()` signature, the `run()` parameters (`medallion-architecture` > Anatomy of a table module) and the module's place in `MODULES`. Then read the diff against that list, and report three kinds of findings:
 
-Report three kinds of findings, each with the quoted source line:
-
-- **Missing or partial**: a requirement with no code, or only part of it. Examples: a contract column absent, a rejection rule not implemented, a `QR-n` marked `run fails` not checked in `run()` or one marked `run logs` not computed or not logged, the rejection threshold not applied, an `AC-n` covered by no test.
-- **Implemented wrong**: the code is there but differs from its source:
-  - schema, types, nullability, key, grain, write mode or partitioning differ from the contract;
-  - the `transform()` signature differs from the design, or `run()` doesn't take the standard parameters (`medallion-architecture`, "Anatomy of a table module") or reads the constants or the clock instead of them, which breaks the QA tests written in parallel;
-  - the order in `MODULES` differs from the design;
-  - an inner join where a left join was specified, or aggregation keys that don't match the grain.
-- **Not asked for** (scope creep): behaviour that no source asks for, such as a filter not in the contract (silent data loss), an extra column or table, a default value filled in, or a parameter or option. Not asking for it is enough: the code does what the documents say, and nothing else.
-
-A case that the documents don't cover is not a code defect. It goes in "Gaps in the contract or the design": if it is technical, fix the design (new commit on `docs/architecture/`); if it is a business rule, post a `QUESTION`.
+- **Missing or partial**: a requirement with no code, or only part of it (a contract column absent, a rejection rule or a `QR-n` not coded, the threshold not applied).
+- **Implemented differently**: the code is there but differs from its source. For example, a type, key or write mode that isn't the contract's; a `transform()` signature that isn't the design's; a `run()` that reads the module constants or the clock instead of its parameters, which breaks the qa-analyst's tests; an inner join where a left join was specified; aggregation keys that don't match the grain.
+- **Not asked for**: behaviour that no source asks for, such as a filter not in the contract (silent data loss), an extra column or table, a default value filled in, an option or parameter. The code does what the documents say, and nothing else.
 
 ### 4. Standards pass
 
-Sources: `CLAUDE.md`, `.claude/rules/coding-rules.md`, the `medallion-architecture` skill. Cite the file and the section (`coding-rules.md` 4.3, `CLAUDE.md` 1.4, `medallion-architecture` > Silver).
+Go through the changed files with these rules:
 
-**Non-conformity: wrong or lost data, guardrails**
-- **Idempotency**:
-  - the bronze `_batch_id` isn't deterministic, or a plain append is used;
-  - a merge runs on a non-unique source;
-  - `datetime.now()` is used in a key.
-- **Silent data loss**:
-  - `strict=False` without routing the rows to `_rejected`;
-  - an empty source written as an empty table.
-- **Fan-out**: a join without `validate="m:1"` (or `"1:1"`) or a row-count check.
-- **Layer boundaries**: gold reading bronze, bronze typing or cleaning, I/O inside `transform()`.
-- **Errors silenced**: a bare `except:`, or an `except Exception` (or another broad exception) that neither re-raises nor routes the rows to `_rejected`. Also an exception caught and only logged when the run should stop, or a `noqa` hiding `BLE` or `S110`.
-- **Tests tampered with**: a qa-analyst test changed, skipped (`skip`, `xfail`) or deleted; the coverage threshold lowered, or `# pragma: no cover` added, without a decision from the user.
-- **Guardrails**:
-  - a secret in code, tests, logs or `.env.example` (values must be empty), or `storage_options` or credentials logged;
-  - an undeclared dependency;
-  - destructive operations on tables;
-  - Git actions beyond the ticket branch (`CLAUDE.md` 2.6).
+- `coding-rules.md`: the points each section leaves to the data-architect ("Checked by"): docstrings of private functions and the content of `Returns` and `Raises`, log levels, formatting and content, the scope of each `try` and the specific exceptions caught, the reason for each `Any`, `type: ignore` or `noqa`.
+- `medallion-architecture`: "Must / Prefer / Avoid", and the checklist of each layer the ticket touches.
+- `CLAUDE.md`: 1.5 (credentials: `STORAGE_OPTIONS`, environment variables read in `utils/config.py` only, names only in `.env.example`), 1.3 (a helper moves to `utils/` once a second table needs it), 2.6 (commits on the ticket branch only).
+- The qa-analyst's tests: each test listed in the red-step `TEST` comment is committed, and none is skipped (`skip`, `xfail`), emptied or deleted.
 
-**Should fix**
-- Modules missing from the layer's `__main__.py`.
-- Rows read, written and rejected not logged.
-- Coding rules that the tools don't fully check:
-  - a `try` that wraps more than the code that can fail, or code that belongs in `else`;
-  - a broad exception caught where a specific one exists (`pl.exceptions.PolarsError`, `urllib.error.HTTPError`...); an error caught without being logged;
-  - a retry with no bound on the number of attempts, or a retry of errors that can't succeed (4xx other than 429);
-  - logging at the wrong level, f-strings instead of lazy `%s` formatting, or personal data in a log;
-  - `Any`, a `cast()`, a `# type: ignore` or a `noqa` without a comment that explains why;
-  - a new environment variable missing from `.env.example`, or configuration read with `os.getenv` outside `utils/config.py`;
-  - code required by the contracts that no test reaches (`Missing` column): ask for a test, or flag it as dead code.
-- Logic duplicated across two tables that belongs in `utils/`.
-- A function in `src/` with a missing docstring, or one that doesn't follow the docstring template (`coding-rules.md` 4.1). That means a missing section, parameters or types that don't match the signature, or an exception raised but not listed in `Raises`.
-- Polars misuse that matters: row-by-row Python (`map_elements`, `iter_rows`) where an expression exists; pandas round-trips.
-- The `DELIVERY` comment is missing or out of date (modules, how to run, choices, limits, measured figures).
+Classify each finding with the rule in "Findings".
 
-**Judgement calls: the smell baseline**
+### 5. Gaps in the documents
 
-They apply even where the rules say nothing, under two conditions:
-- **The repo always wins.** If a rule or "Don't ask for" below allows what a smell would flag, drop the smell. One case is a helper that stays in its module until a second table needs it (`CLAUDE.md` 1.3). Another is a Polars method chain, which is idiomatic and not a message chain.
-- **Never blocking.** A smell is a heuristic: say "possible", quote the lines, and propose the fix.
+A case that the ticket, the design and the contracts don't cover is not a code defect: list it under "Lacunes du contrat ou du design", not as a finding.
 
-Each smell below gives what to look for, then the fix:
-- **Mysterious name**: a function, variable or alias whose name says nothing about what it holds (`df2`, `tmp`, `res`, `flag`). → Rename it. If no honest name comes, the step does too much.
-- **Long transform**: a `transform()` that chains several steps (typing, cleaning, deduplication, rejection) without naming them. → One private function per step (`medallion-architecture` > Silver > Transformation steps).
-- **Duplicated code**: the same chain of expressions in two places within one module. → A private function or a named expression.
-- **Magic literal**: a column name, a status value or a threshold written as a literal several times, instead of `SCHEMA`, `KEY` or a named constant. → Use the constant.
-- **Speculative generality**: a parameter, option, hook or configuration for a need that no ticket has. → Delete it, and inline the code until a real need shows up.
-- **Middle man**: a function that only forwards its arguments to a `utils` helper. → Call the helper directly.
+- **Technical** (you decide, `CLAUDE.md` 2.2): fix the design or the contract, commit it on `docs/architecture/`, and cite the commit.
+  - If the code doesn't follow the corrected document, the review is not conform. After the `REVIEW`, post a `DESIGN` to QA Analyst naming the change: the qa-analyst writes the test first (`CLAUDE.md` 3), then the data-engineer fixes everything in one pass.
+  - If the code already follows it, say in `Attendu` that the qa-analyst covers it at verification.
+- **Business rule** (the PO decides): the review is not conform. Post the `REVIEW`, then a `QUESTION` to Project Manager with the options and your recommendation, and stop. When the project-manager resumes you with the decision (`D<n>`), update the document, commit it, and post a `DESIGN` to QA Analyst naming the change, as above.
 
-### 5. Decide and post
+Your one-line handoff names the last comment you posted.
 
-- **Conform** only if the tools pass and neither axis has a non-conformity or a should fix left. Judgement calls never change the verdict.
-- **Don't merge or rerank across axes.** Each axis has its own section. The summary gives, per axis, the number of findings and the most serious one. It doesn't pick a single worst problem overall: that would bring back the masking the two axes exist to prevent.
-- Write "Aucun constat." under a clean axis, so that the reader knows it was reviewed and not skipped.
-- On a re-review, give the status of each finding from the previous `REVIEW`. A finding that comes back is what the project-manager needs for the reframing `PLAN` (`CLAUDE.md` 2.3).
+### 6. Decide
+
+- **Conforme** if the tools pass and neither axis has a blocking finding left → `REVIEW` to QA Analyst, set `Developed`.
+- **Non conforme** otherwise → `REVIEW` to Data Engineer; the status doesn't change.
+- Don't merge or rerank the axes: the summary gives, per axis, the number of findings and the most serious one. Write "Aucun constat." under a clean axis, so the reader knows it was reviewed and not skipped.
+- On a re-review, give the status of each finding of the previous `REVIEW`. A finding that comes back is what the project-manager needs for the reframing `PLAN` (`CLAUDE.md` 2.3).
 
 ## REVIEW comment on the ticket
 
-Write it in French, following the template in `CLAUDE.md` 2.4, with the sections below after the four items. In French, the severities are `Non-conformité`, `À corriger` and `Suggestion`. Each iteration is a new comment with its number. Not conform → to Data Engineer, and the status stays `In progress`. Conform → to QA Analyst, and set `Developed`.
+In French, following the template in `CLAUDE.md` 2.4, with the sections below after the four items. Each iteration is a new comment with its number. Leave out "Suivi de l'itération précédente" on a first review, and "Lacunes du contrat ou du design" when there is none.
 
 ```markdown
 [Data Architect → Data Engineer | QA Analyst] REVIEW — Revue de conformité, itération N : conforme | non conforme
 
-- Fait : revue de `<branche>` (commit `<id>`) sur deux axes : spécification (ticket, design, contrats) et standards (CLAUDE.md, règles de code, conventions médaillon).
+- Fait : revue de `<branche>` (commit `<id>`) sur deux axes : spécification (ticket, design, contrats) et standards (règles de code, conventions médaillon).
 - Livrables :
     - Branche : `<branche>` (commit `<id>`)
     - Fichiers : <fichiers revus>
-- Points d'attention : spécification : <n> constat(s), le plus grave : <...>. Standards : <n> constat(s), le plus grave : <...>.
-- Attendu : <corrections | vérification par le QA Analyst>.
+- Points d'attention : spécification : <n> constat(s), le plus grave : <...>. Standards : <n> constat(s) (<n> bloquant(s)), le plus grave : <...>. <Si conforme : les constats mineurs restants.>
+- Attendu : <corrections par le Data Engineer | test de la QA sur la règle ajoutée, puis corrections | réponse à la QUESTION #<id> | vérification par la QA>.
 
 ### Outils
 - pre-commit : OK | KO (<hook>)
 - pytest : <n> passés, <n> échoués ; couverture <x> %
 
 ### Suivi de l'itération précédente
-<Re-review uniquement.>
-- <constat> : corrigé | non corrigé | suggestion refusée (<raison>)
+- <constat> : corrigé | non corrigé
 
 ### Spécification
-- [Non-conformité] `src/.../silver/shop_orders.py:42` : <problème>. Source : contrat `silver.shop_orders`, « <ligne citée> ». Scénario : <entrée -> résultat faux>. Correction : <une ligne>.
+- [Bloquant] `src/.../silver/shop_orders.py:42` : <problème>. Source : contrat `silver.shop_orders`, « <ligne citée> ». Scénario : <entrée -> résultat faux>. Correction : <une ligne>.
 
 ### Standards
-- [À corriger] `src/.../bronze/shop_orders.py:17` : <problème>. Règle : `coding-rules.md` 4.3, « <règle citée> ». Scénario : <situation>. Correction : <une ligne>.
-- [Suggestion] `src/.../silver/shop_orders.py:30` : possible <smell>. <Pourquoi>. Correction : <une ligne>. Non bloquant.
+- [Bloquant] `src/.../bronze/shop_orders.py:17` : <problème>. Règle : `coding-rules.md` 4.3, « <règle citée> ». Scénario : <situation>. Correction : <une ligne>.
+- [Mineur] `src/.../silver/shop_orders.py:30` : <problème>. Règle : `coding-rules.md` 4.1, « <règle citée> ». Correction : <une ligne>.
 
 ### Lacunes du contrat ou du design
-<Cases the documents don't cover. Fixed in the design, or turned into a QUESTION to the Project Manager.>
+- <cas non couvert> : technique, corrigé dans `<document>` (commit `<id>`) | règle métier, QUESTION #<id>.
 ```
-
-## Don't ask for
-
-Abstractions, base classes, frameworks, performance work on tables that rebuild in seconds, or anything beyond the design.
-
-## Arbitration
-
-When the project-manager asks you to arbitrate between the data-engineer and the qa-analyst:
-- read both positions and the relevant contract;
-- decide whether it's a code defect or a contract ambiguity, citing the document;
-- if the contract has a gap that only a business rule can fill, say so: that's the PO's decision, not yours.

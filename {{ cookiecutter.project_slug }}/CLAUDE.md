@@ -80,7 +80,7 @@ When a second table needs a helper, move it to `utils/` with a docstring (see 4.
 | `In progress` | Project Manager | DoR met. Project Manager posts `PLAN` to Data Architect. Data Architect creates the ticket branch, commits the design and contracts (+ ADR if structural) and posts `DESIGN` to QA Analyst. QA Analyst writes the failing tests (red, not committed) and posts `TEST` to Data Engineer with the list of failing tests. Data Engineer implements until they pass (green), commits tests and code, and posts `DELIVERY` to Data Architect. Data Architect posts `REVIEW`: KO → to Data Engineer, the ticket stays here; OK → to QA Analyst and sets `Developed`. On the 2nd `REVIEW` KO, Project Manager posts a reframing `PLAN` to Data Engineer listing the recurring points; 3rd time on the same ticket → Project Manager sets `On hold`. |
 | `Developed` | Data Architect (`REVIEW` OK) · Data Engineer (fix with no model impact) | Code reviewed and on the ticket branch. Project Manager launches QA Analyst. |
 | `In testing` | QA Analyst | QA Analyst is testing; nobody else changes the branch. Ends with `TEST` to Project Manager. |
-| `Test failed` | QA Analyst | `TEST` lists the KO points (blocking or major), each with its reproduction test (not committed). Project Manager launches Data Engineer, who fixes, commits the fix with the reproduction tests and posts `DELIVERY` to QA Analyst (to Data Architect for a new `REVIEW` if the fix touches the model). 2nd time on the same ticket → Project Manager sets `On hold`. |
+| `Test failed` | QA Analyst | `TEST` lists the blocking defects, each with its reproduction test (not committed). Project Manager launches Data Engineer, who fixes, commits the fix with the reproduction tests and posts `DELIVERY` to QA Analyst (to Data Architect for a new `REVIEW` if the fix touches the model). 2nd time on the same ticket → Project Manager sets `On hold`. |
 | `Tested` | QA Analyst | `TEST` OK on every criterion (minor defects are listed in `Points d'attention`). Project Manager checks the DoD, posts `PLAN` (ready for acceptance, how to check) and hands over to the PO in the session. The team stops. |
 | `On hold` | Project Manager | Waiting for the PO: one of the cases in 2.5 (DoR not met, `QUESTION` only the PO can answer, destructive, costly or breaking action, external blocker, 2nd `Test failed`, 3rd `REVIEW` KO). Project Manager posts `PLAN` with the reason and asks the PO in the session. Nobody works on the ticket. Once the PO answers, Project Manager posts `PLAN` and restores the previous status. |
 | `Closed` | PO | Accepted and merged. Done. |
@@ -164,7 +164,7 @@ Two of them apply everywhere: never use `print` (use `logging`), and never log s
 | `tests/integration/pipeline/` | Chains of `run()` across layers (bronze → silver → gold), same setup | Local, no Docker |
 
 - Unit and integration tests use the small anonymized sample files in `tests/fixtures/<source>/` and temporary directories (`tmp_path`). They never touch the real buckets.
-- A test's docstring names the `AC-n` / `QR-n` it covers (see 4.1 in `.claude/rules/coding-rules.md` and the `data-testing` skill).
+- A test's name and docstring name the `AC-n` / `QR-n` it covers (naming convention in the `data-testing` skill).
 
 ### 5.2. Running the checks
 
@@ -176,7 +176,7 @@ Run every command from the project root.
 .venv/bin/pytest tests/unit                                  # unit tests only
 .venv/bin/pytest tests/integration                           # integration tests only
 .venv/bin/pytest tests/unit tests/integration                # both
-.venv/bin/pytest tests/unit/silver/test_shop_orders.py::test_dedupe_on_key   # a single test (TDD red/green loop)
+.venv/bin/pytest tests/unit/silver/test_shop_orders.py::test_silver_shop_orders_qr2_amount_zero_kept   # a single test (TDD red/green loop)
 ```
 
 **Coverage**
