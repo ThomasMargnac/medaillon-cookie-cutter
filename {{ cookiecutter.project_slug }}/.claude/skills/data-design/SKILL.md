@@ -1,140 +1,128 @@
 ---
 name: data-design
-description: Decision rules, anti-patterns and templates for the data architect's documents in docs/architecture/ (technical design, per-table data contracts for bronze and for silver/gold, ADRs). Covers where to split tables, choosing the grain, the key, the gold shape, the history model, version order and ties, deletes, reject vs filter and the rejection threshold, column types and names, technical columns per layer, personal data, source drift, partitioning and incremental processing, where each quality rule is enforced, and the evidence a non-default choice needs. Use when designing or changing tables, writing or changing a data contract, or recording an architecture decision.
+description: Decision rules for the data architect's documents in docs/architecture/ (technical design, data contracts for bronze and for silver/gold, ADRs). Says who decides what (architect or PO), the default for each modeling choice and when to leave it (table boundaries, grain, key, column names and types, technical columns, personal data, versions, duplicates and deletes, reject or filter, rejection threshold, source drift, gold shape, history, partitioning, incremental processing), how to write testable quality rules and when an ADR is needed. Templates in references/. Use when designing or changing tables, writing or changing a data contract, or recording an architecture decision.
 ---
 
 # Data design
 
-This skill says **how to decide** and **what to write**. The principles every design follows, the workflow and the pre-handoff checklist are in the data-architect agent file. How each layer is implemented is in the `medallion-architecture` skill, which points back here for every modeling choice. Apply them; don't copy them into the documents.
+This skill says **what to decide** and **where to write it**. Each rule gives its reason, so that whoever reads it, agent or PO, can tell when it no longer fits. Everything else lives in one other place:
 
-| Question | Where |
+| Topic | Where |
 |---|---|
-| Which tables, grain, key, shape, history, types, write mode? | This skill: Decisions |
-| What goes in a design, a contract, an ADR? | This skill: Templates |
-| How a layer is coded (readers, rejected table, deduplication, merge) | `medallion-architecture` |
-| How the qa-analyst turns `QR-n` into tests | `data-testing` |
-| How the code is checked against the design | `conformity-review` |
+| The architect's role, workflow, pre-handoff checklist and `DESIGN` comment | `data-architect` agent |
+| How each layer is coded (readers, rejected table, deduplication, merge, watermark) | `medallion-architecture` skill |
+| Layer conventions, stop cases | `CLAUDE.md` 1.4 and 2.5 |
+| How a `QR-n` becomes a test | `data-testing` skill |
+| Templates | `references/design.md`, `references/contracts.md`, `references/adr.md`: read the one you need when you write the document |
 
-## Decisions at a glance
+## Who decides
 
-Start from the default. Leave it only on measured evidence (see "Evidence for a non-default choice"), and record the choice where the last column says.
+**The architect** applies the defaults below on its own and writes each choice in the contract or the design. The PO sees them in the `DESIGN` comment.
 
-| Decision | Default | Switch only when | Recorded in |
+**The PO** decides, through a `QUESTION`, whatever the ticket doesn't settle among:
+- **the meaning of the need**: the grain a gold consumer needs, the formula of a metric, what counts as one business entity;
+- **duplicates the data can't explain**: rows with the same key and nothing in the samples to tell versions of one entity from distinct records ("Key");
+- **deletes**, when the source can delete records ("Versions, duplicates and deletes");
+- **the stop cases** of `CLAUDE.md` 2.5: a breaking change to a contract on `main`, a backfill that overwrites or deletes data, a new dependency.
+
+Why: these change what the figures mean for the business. A wrong guess gives tables that look right and aren't.
+
+## Defaults
+
+Start from the default. Leave it only on a fact measured on the samples or written in the ticket, never on a hypothesis ("it might grow", "someone may need history"): bronze keeps every batch, so a table can be rebuilt with another model the day the need is real.
+
+| Decision | Default | Why | Leave it only when |
 |---|---|---|---|
-| Table boundaries | Bronze: one table per source entity. Silver: one per business entity. Gold: one per documented need. | Never: split further only on the criteria in "One table or two?" | Design |
-| Key | Natural business key | No stable natural key: deterministic hash | Contract |
-| Gold shape | Aggregate or wide table for one need | Two or more gold needs share the same dimensions: facts/dimensions | ADR |
-| History | Current state (the merge or overwrite replaces values) | The ticket asks for past values: snapshot, then SCD2 | Contract + ADR |
-| Version order | `_ingested_at`: the latest ingestion wins | The source delivers out of order and has a reliable update timestamp | Contract |
-| Same key, same version order | Exact duplicates dropped and counted; different values rejected (`conflicting versions`) | The source has a reliable tie-break column (e.g. a sequence number) | Contract |
-| Deletes in the source | Not propagated | The ticket needs them: soft-delete flag or periodic overwrite | Contract |
-| Out-of-scope rows | Filtered, with the filter in the contract | Never rejected (see "Reject or filter?") | Contract |
-| Rejection threshold | The run fails above 5 % of the rows read | The rate measured on the samples says otherwise: another threshold, or none | Contract |
-| Column types | See "Columns: types and names"; money in `Decimal(18, 2)` | The samples need another precision or scale | Contract |
-| Technical columns | Silver: `_batch_id`, `_source`, `_ingested_at` of the kept version. Gold: none. | Gold: a consumer needs the lineage | Contract |
-| Personal data | Kept in bronze and silver, absent from gold | The ticket needs it in gold: only those columns, hashed when only joined or counted | Contract |
-| Unexpected source column | Bronze keeps it; silver ignores it and logs a warning | Never: it enters silver through a ticket, as an additive change | Design (`Risks`) |
-| Silver processing | Full bronze read, then merge | A full read is measurably slow: watermark | ADR |
-| Gold write | Overwrite (`full_load`) | Large history or partial recompute: merge | Contract |
-| Partitioning | Bronze by `_ingestion_date` only | More than a few million rows, read filtered by that column | ADR |
-| Write mode | The layer convention (`CLAUDE.md` 1.4) | Any exception | ADR |
+| Table boundaries | Bronze: one table per source entity. Silver: one per business entity. Gold: one per need in a ticket. | One grain and one reason to change per table | Never: see "Tables and grain" |
+| Key | Natural business key, unique and non-null on the samples | Readable; joins stay obvious | No stable natural key: deterministic hash ("Key") |
+| Column types | "Columns: types and names"; money in `Decimal(18, 2)` | Exact sums, so totals reconcile to the cent | The samples need another precision or scale |
+| Day of an instant | The UTC day | One rule everywhere; instants are stored in UTC | The ticket names a time zone |
+| Technical columns | "Technical columns per layer" | Every silver row traces back to its file | Gold: a consumer needs the lineage |
+| Personal data | Kept in bronze and silver, absent from gold | Gold is what dashboards and APIs expose | The ticket needs it in gold ("Personal data") |
+| History | Current state: a new value replaces the old one | Simplest to build and test; the past stays in bronze | The ticket asks for past values ("Beyond the defaults") |
+| Version order | `_ingested_at`: the latest ingestion wins | A corrected file replaces the old one | The source can deliver an older version after a newer one, and has a reliable update timestamp |
+| Same key, same version order | Exact duplicates dropped and counted; differing rows rejected as `conflicting versions` | Nobody can tell which row is right | The source has a reliable tie-break column (a sequence number) |
+| Deletes | Not propagated, when the source never deletes | A merge never deletes | The source can delete: the PO decides |
+| Out-of-scope rows | No filter | What is out of scope is a business choice | The ticket names the filter |
+| Rejection threshold | The run fails above 5 % of the rows read | Badly degraded data doesn't flow silently | The rate measured on the samples justifies another value, or none |
+| Unexpected source column | Kept in bronze; ignored by silver with a warning | Bronze stays faithful; silver changes only through a ticket | Never: a ticket adds it to the contract ("Source drift") |
+| Gold shape | One flat table per need: aggregate or wide | A dashboard or an API reads it with no join | Two or more gold needs share the same dimensions: facts/dimensions |
+| Write mode | The layer convention (`CLAUDE.md` 1.4) | Re-runnable by construction | Any exception: ADR |
+| Silver reading | Full bronze read, then merge | Idempotent and simple | A full read is measurably slow: watermark |
+| Partitioning | Bronze by `_ingestion_date` only | On a small table, partitions only multiply small files | More than a few million rows, read filtered on that column |
 
-## Decisions
+**Where a choice is written**: in its contract field (`Primary / unique key`, `History`, `Version order`, `Deletes`, `Scope filter`, `Partitioning`, `Write mode`, `Threshold`), or, when it has none, in the design's `Technical choices`. A choice that leaves the default also gives the fact behind it (e.g. "Threshold: 15 %, 11 % of the sample rows have no delivery date, a known source defect"). An ADR only in the cases of "When to write an ADR".
 
-### One table or two?
+## Tables and grain
 
-Split into separate tables when any of these differs:
-- **the grain**: "one row per order" and "one row per order line" are two tables;
-- **the source**, in bronze: one table per source entity, even when two sources describe the same business entity;
-- **the consumer need**, in gold: two dashboards with different questions get two tables, even if they share columns.
+- **Split** into two tables when the grain, the source (in bronze) or the consumer need (in gold) differs. Otherwise add columns rather than a sibling table.
+- **Litmus test**: the grain fits in one sentence, "one row per X", with no "or", and the table can be rebuilt from its upstream tables alone.
+- **Gold grain** starts from the consumer's question, not from the source schema: the finest level at which the consumer groups or filters. Detail and totals are two grains: never total rows mixed with detail rows.
+- **Time grains** are written in full: the unit and the time zone ("one row per store and calendar day, UTC").
+- **Never a silver table per file or extract** (`silver.orders_2024`): the file is lineage (`_source`), not a table.
+- **One metric name, one formula** across gold: a different formula gets a different name (`revenue_eur`, `revenue_excl_tax_eur`). Why: two dashboards showing two "revenues" ruin trust in both.
 
-Keep one table when the grain, the key and the consumer are the same: add columns rather than a sibling table.
+## Key
 
-Litmus test: the grain fits in one sentence, "one row per X", with no "or". The table can also be rebuilt from its upstream tables alone.
-
-### Grain
-
-- In gold, start from **the consumer's question**, not the source schema. The grain is the finest level at which the consumer groups or filters.
-- A need for detail and for totals means two grains: two tables, or the detail table only if the consumer can aggregate it. Never total rows mixed with detail rows.
-- Write time grains fully: the unit and, for dates derived from timestamps, the time zone ("one row per store and calendar day, in Europe/Paris").
-
-### Key
-
-1. A natural key that is unique, non-null and **stable over time** in the samples: use it.
+1. A natural key that is unique, non-null and stable over time in the samples: use it.
 2. Unique only in combination: a composite key, every column non-null.
-3. Duplicates in the samples are either versions of one entity (keep the latest by version order) or distinct rows (the key is incomplete). If the data doesn't settle which, it is a business question.
-4. No natural key: a deterministic hash of the identifying columns, normalized first (trimmed, case fixed), named `<entity>_key`. Never a row number, a UUID, or anything that depends on read order: a replay must produce the same keys.
+3. Rows sharing a key are either versions of one entity (keep the latest by version order) or distinct records (the key is incomplete). If the data doesn't settle which, ask the PO.
+4. No natural key: a deterministic hash of the identifying columns, normalized first (trimmed, case fixed), named `<entity>_key`. Never a row number, a UUID or anything that depends on read order. Why: a replay must give the same keys.
 
-Emails, names and labels change: they aren't keys. If a source offers nothing better, write the risk in the design. In gold, `KEY` is the grain columns.
+Emails, names and labels change: they aren't keys. In gold, the key is the grain columns.
 
-### Columns: types and names
+## Columns: types and names
 
-Silver and gold columns get business names, set in the contract; bronze keeps the source names.
-
-- **Names**: English snake_case. Each silver column names its bronze column in the contract's `Source` field: that is the rename mapping.
+- **Names**: bronze keeps the source names. Silver and gold use English snake_case business names; each silver column names its bronze column in the contract's `Source` field, which is the rename mapping.
 - **Suffixes and prefixes**: the unit in the name (`amount_eur`, `weight_kg`, `margin_pct`), `nb_` for counts, `is_` / `has_` for booleans, `_date` for days, `_at` for instants.
 - **Types**:
 
 | Values | Polars type | Why |
 |---|---|---|
-| Money | `pl.Decimal(18, 2)` | Sums are exact, so a reconciliation `QR-n` can test equality |
+| Money | `pl.Decimal(18, 2)` | Exact sums, so a reconciliation `QR-n` can test equality |
 | Ratios, rates, physical measures | `pl.Float64` | A `QR-n` on them gives a tolerance |
 | Counts, numeric identifiers | `pl.Int64` | |
 | Codes, labels, identifiers with leading zeros | `pl.String` | `"00123"` cast to an integer loses its zeros |
-| Days | `pl.Date` | |
-| Instants | `pl.Datetime("us", "UTC")` | The source time zone is written in the contract |
+| Days | `pl.Date` | Derived from an instant: the UTC day, unless the ticket names a time zone |
+| Instants | `pl.Datetime("us", "UTC")` | The contract writes the source's time zone |
 | Flags | `pl.Boolean` | |
 
 - A cast to `Decimal(18, 2)` rounds extra decimals silently: check the decimals on the samples, and use another scale (unit prices, exchange rates) when they need it.
-- Gold columns are flat: no List or Struct.
+- Gold columns are flat: no List or Struct, so every BI tool and API can read them.
 
-### Technical columns per layer
+## Technical columns per layer
 
 | Layer | Technical columns | Why |
 |---|---|---|
 | Bronze | `_ingested_at`, `_ingestion_date`, `_source`, `_batch_id` | Idempotent append and partitioning |
-| Silver | `_batch_id`, `_source`, `_ingested_at` of the kept version | A row traces back to its file; the watermark is there if silver turns incremental, with no schema change |
+| Silver | `_batch_id`, `_source`, `_ingested_at` of the kept version | A row traces back to its file; the watermark is already there if silver turns incremental |
 | Silver `_rejected` | Every bronze column as read, technical columns included, plus `_reject_reason` | The raw row is what someone fixes at the source |
-| Gold | None | Aggregated and rebuilt every run: the lineage goes through silver |
+| Gold | None | Rebuilt every run: the lineage goes through silver |
 
-List the technical columns in the contract's `Columns`, like any other column.
+List them in the contract's `Columns`, like any other column.
 
-### Personal data
+## Personal data
 
 - Mark each personal data column `[PII]` in the contract and say in which layers it is kept.
-- **Bronze and silver keep it**: bronze is faithful to the source, and silver is the trusted entity that later needs may read.
-- **Gold leaves it out**, unless the ticket needs it. Then publish only the columns the need uses, and hash a column (SHA-256 of the normalized value) when the consumer only joins or counts on it.
+- In gold, publish only the columns the ticket needs. When the consumer only joins or counts on one, publish the SHA-256 of its normalized value (trimmed, lowercased) instead. A hashed column stays `[PII]`: anyone can hash a list of known emails and compare, so the hash lowers the exposure without anonymizing.
 - Never in logs, `_source` or `_reject_reason` (`CLAUDE.md` 4).
 
-### History
+## Versions, duplicates and deletes
 
-| Need in the ticket | Model | Key | Write |
-|---|---|---|---|
-| Current values only | Current state | Entity key | Merge (silver), overwrite (gold) |
-| Values at regular dates ("stock at the end of each day") | Periodic snapshot, `snapshot_date` column | Entity key + `snapshot_date` | Replace the rows of that `snapshot_date` |
-| Exact validity period of each version | SCD2: `valid_from`, `valid_to`, `is_current` | Entity key + `valid_from` | Merge that closes the previous version |
-
-- Prefer a snapshot to SCD2: it is idempotent per date and simple to test. Use SCD2 only when the ticket needs exact change dates.
-- Bronze keeps every batch, so history can be rebuilt later from bronze. "We may need history some day" is not a reason to model it now.
-
-### Late, corrected and deleted rows
-
-- **Version order**: the contract names the column that decides the latest version of a key. By default it is `_ingested_at`, so a corrected file wins. Use a source update timestamp when the source can deliver an older version after a newer one.
 - **Ties**: rows with the same key and the same version order value (by default, the same batch).
-  - Identical on every column except the technical ones: exact duplicates. Keep one; count the others as duplicates dropped.
-  - Different: nobody can tell which one is right. All of them go to `_rejected` with `_reject_reason = "conflicting versions"`, and the key keeps its previous value in silver.
-  - If the source has a reliable tie-break column (a sequence number), the contract names it in `Version order` instead.
-- **Deletes**: a merge never deletes. If the ticket needs deletes, choose a soft-delete flag (`is_deleted`, from a deletion signal in the source) or a periodic overwrite from a full extract, and write the choice in the contract's `Deletes` field.
-- **Late rows in gold**: an overwrite recomputes everything, so late rows are absorbed by the next run. With a merge in gold, the contract says which periods each run recomputes (e.g. the last 7 days).
+  - Identical on every non-technical column: exact duplicates. Keep one; count the others as duplicates dropped.
+  - Different: all go to `_rejected` with `_reject_reason = "conflicting versions"`, and the key keeps its previous value in silver.
+- **Deletes**: a source can delete when it sends a deletion signal, or when it sends full extracts from which rows disappear. Then, unless the ticket says how, post a `QUESTION` with the options: not propagated, a soft-delete flag (`is_deleted`), or a periodic overwrite from a full extract. Write the answer in the contract's `Deletes`. Why: a deleted customer still counted, or a vanished one no longer counted, changes the figures.
+- **Late rows in gold**: an overwrite recomputes everything, so the next run absorbs them. With a merge in gold, the contract's `Write mode` says which period each run recomputes (e.g. the last 7 days).
 
-### Reject or filter?
+## Reject or filter?
 
-- **Reject** a row that is **wrong**: it doesn't parse, its key is null, a value is outside the allowed values, or it conflicts with another version (see "Ties"). The row goes to `_rejected` with a reason, and someone should fix the source.
-- **Filter** a row that is **valid but out of scope** (test orders, another country). Write the filter in the contract's `Scope filter` field, and count it in the reconciliation.
-- Never reject rows to filter them, and never filter rows to hide bad data.
-- **Threshold**: by default the run fails when more than 5 % of the rows read are rejected, so bad data doesn't flow silently. Set another threshold, or none, only from the rejection rate measured on the samples, written in `Data observations`.
+- **Reject** a row that is **wrong**: it doesn't parse, its key is null, a value is outside the allowed values, or it conflicts with another version. It goes to `_rejected` with a reason, and someone should fix the source.
+- **Filter** a row that is **valid but out of scope** (test orders, another country), only when the ticket asks for it. Write the filter in the contract's `Scope filter` and count the rows in the reconciliation. Rows that only look out of scope in the samples are reported in `Data observations` and in the `DESIGN` comment, not filtered.
+- Never reject rows to filter them, never filter rows to hide bad data. Why: `_rejected` is the list of what to fix at the source; out-of-scope rows would bury it.
+- **Threshold**: write the rejection rate measured on the samples in `Data observations`. A threshold other than 5 % is stated in the `DESIGN` comment.
 
-### Source drift
+## Source drift
 
 What the pipeline does when the source structure changes after delivery:
 
@@ -144,180 +132,20 @@ What the pipeline does when the source structure changes after delivery:
 | A missing column, or a renamed one (missing + new) | Writes what it received | Fails the run before any write |
 | A retyped column (typed formats only) | Fails the run | n/a |
 
-A new column enters silver only through a ticket, as an additive contract change. Write in the design's `Risks` how each drift is detected.
+Why: a bad value is set aside, a broken structure stops the run. A new column enters silver only through a ticket, as an additive contract change. The design's `Risks` says how each drift is detected.
 
-## Evidence for a non-default choice
+## Beyond the defaults
 
-A choice outside the "Default" column is recorded where the last column says. When that is an ADR, the ADR has:
-- **the pressure, measured**: volume, run time, read pattern, or the number of needs sharing dimensions, as figures, with how they were measured;
-- **why the default doesn't hold** under that pressure;
-- **the trigger to revisit**: the measure that would prove the choice wrong (e.g. "the table is still under 1 million rows in six months: remove the partitioning").
+Each of these needs the trigger in "Defaults". `medallion-architecture` says how to code them.
 
-When it is the contract, the contract field gives the observation that justifies it (e.g. "Threshold: 15 %, 11 % of the sample rows have no delivery date, a known source defect").
+- **Snapshot** (values at regular dates, "stock at the end of each day"): key = entity key + `snapshot_date`; each run replaces the rows of its date. Prefer it to SCD2: it is idempotent per date and simple to test. ADR (history model).
+- **SCD2** (exact validity period of each version): `valid_from`, `valid_to`, `is_current`; key = entity key + `valid_from`. Only when the ticket needs exact change dates. ADR (history model).
+- **Facts/dimensions** in gold: `dim_*` has one row per member with a stable key, `fact_*` the measures at the event grain with the dimension keys. `Technical choices` names the needs that share the dimensions.
+- **Partitioning** outside bronze: the contract's `Partitioning` gives the row count and the filter that justify it.
+- **Watermark** in silver: `Technical choices` gives the measured run time, and `Replay and recovery` how to rebuild from scratch.
+- **Merge in gold**: for a large history or a partial recompute; `Write mode` gives the recomputed period.
 
-A hypothetical pressure ("it might grow", "someone may need history") is not evidence. Keep the default: bronze lets you rebuild the table later.
-
-## Anti-patterns
-
-| Anti-pattern | Instead |
-|---|---|
-| Mixed grain: order headers and lines, or detail and total rows, in one table | One table per grain |
-| A silver table per file or extract (`silver.orders_2024`, `silver.orders_export_v2`) | One table per business entity; the file is lineage (`_source`), not a table |
-| A gold table modeled on the source schema | Model it on the consumer's question |
-| One metric name, two formulas (`revenue` including tax in one gold table, excluding it in another) | Write the formula in the contract; a different formula gets a different name (`revenue_excl_tax_eur`) |
-| A key that changes or depends on read order: email, label, row number, UUID | See "Key" |
-| Money in `Float64`, reconciled with an exact equality | `Decimal(18, 2)` (see "Columns: types and names") |
-| Keeping "the last row" of two conflicting versions in one batch | Reject both (`conflicting versions`) |
-| History "just in case": SCD2 or snapshots that no ticket asks for | Current state; bronze keeps the past |
-| Personal data copied to gold "in case" | Only the columns the ticket needs, hashed when only joined or counted |
-| `_rejected` used as a bin for out-of-scope rows | A scope filter in the contract |
-| A rule written only in prose ("amounts must be correct") | A `QR-n` with a threshold (see "Writing quality rules") |
-
-## Templates
-
-### Design: `docs/architecture/<ticket-id>-design.md`
-
-`<ticket-id>` is the number of the ticket (work package) in OpenProject, e.g. `docs/architecture/123-design.md`.
-
-```markdown
-# #<ticket-id> <ticket title> — Design
-
-## Scope
-- In: <tables created or changed, and the need they serve>
-- Out: <what this design deliberately doesn't build, and what is deferred>
-
-## Flow
-<Diagram in text: source -> bronze.x -> silver.y (+ silver.y_rejected) -> gold.z>
-
-## Data observations
-<What the samples showed, and how it was measured: volumes, formats, encodings, decimals, key uniqueness and nulls, ties, rejection rate, anomalies.>
-
-## Tables
-| Table | Layer | Grain | Key | History | Write mode | Partitioning | Contract |
-|---|---|---|---|---|---|---|---|
-
-## Impact on existing tables
-<Only when the ticket changes a table whose contract is on main.>
-| Table | Change | Additive / breaking | Downstream affected | Existing rows updated by |
-|---|---|---|---|---|
-
-## Modules
-| Module | Function signature | Reads | Writes | Order in MODULES |
-|---|---|---|---|---|
-| `bronze/shop_orders.py` | `transform(df: pl.DataFrame, source: str, batch_id: str, ingested_at: datetime) -> pl.DataFrame` | `data/landing/shop/*.csv` | `bronze.shop_orders` | 1 |
-| `silver/shop_orders.py` | `transform(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]` (valid, rejected) | `bronze.shop_orders` | `silver.shop_orders`, `silver.shop_orders_rejected` | 1 |
-
-## Technical choices
-| Choice | Alternatives rejected, and why | ADR |
-|---|---|---|
-
-## Replay and recovery
-<Per table: what a second run does. How to rebuild it from scratch. Backfill steps, if any.>
-
-## Risks
-| Risk | Detected by | Response |
-|---|---|---|
-| <e.g. the source adds a column> | <e.g. warning in the silver log> | <e.g. a ticket adds it to the contract if needed> |
-| <e.g. the source renames a column> | <e.g. silver fails on the missing column> | <e.g. contract update, ADR if breaking> |
-
-## Dependencies
-<New Python dependencies needed, and why. Each one needs the user's approval.>
-
-## Configuration
-<New environment variables (names only, never values), what they hold, and whether they're secrets. They go in `.env.example`.>
-```
-
-- The module table is what lets the data-engineer and the qa-analyst work in parallel. Give exact `transform()` signatures: the run timestamp, the batch ID and the source name are parameters, never read inside `transform()`. `run()` has the standard parameters (`source_uri`, `table_uri`, `storage_options`, `run_ts`; `medallion-architecture`, "Anatomy of a table module"): name its signature only when a table has several inputs (one `<input>_uri` each).
-- `Technical choices` holds every choice, default or not, in one line. Only the ones the "Decisions at a glance" table records in an ADR get one.
-- `Risks` lists what could break the tables after delivery (source drift, key collisions, growth, late files), each with the rule, log or failure that reveals it.
-- The design doesn't list test fixtures: the qa-analyst builds them from the samples.
-
-### Bronze contract: `docs/architecture/contracts/bronze.<domain>_<entity>.md`
-
-Bronze has no key, history, version order or rejection: silver owns them. Its contract says how to read the source and how to recognize a batch.
-
-```markdown
-# Contract — bronze.<domain>_<entity>
-
-- Description: <the source entity, as received>
-- Location: s3://bronze/<domain>_<entity>
-- Source: <data/landing/<source>/<file pattern> | <endpoint and parameters, never a secret>>
-- Format: <CSV | Excel | JSON | NDJSON | Parquet | API JSON>
-- Reading: <encoding, separator, header line, footer lines to skip, quoting> | n/a
-- Batch: `_batch_id` = <file name + content hash | endpoint + extraction window>
-- Empty source: fail the run | log "nothing to ingest"
-- Expected volume: <rows per batch, batches per run>
-- Partitioning: `_ingestion_date`
-- Write mode: batch replace on `_batch_id`
-- Upstream: <source system>
-- Downstream: <silver tables>
-
-## Columns
-| Name (as in the source) | Type (String for text formats, native otherwise) | Description |
-|---|---|---|
-| `_ingested_at` | Datetime(us, UTC) | Run timestamp |
-| `_ingestion_date` | Date | Date of `_ingested_at`, partition column |
-| `_source` | String | File name, or endpoint and parameters |
-| `_batch_id` | String | See `Batch` |
-
-## Quality rules
-- QR-1 [run logs]: rows written = rows read from the source, per batch.
-- QR-2 [test only]: ingesting the same batch twice leaves the row count unchanged.
-- QR-3 [test only]: between <a> and <b> rows per batch.
-
-## Changes
-- YYYY-MM-DD (#<ticket-id>): created.
-```
-
-- `Columns` lists the columns the source had when the contract was written. A column the source adds later is kept by bronze (see "Source drift") and added here by the next ticket that touches the table.
-
-### Silver and gold contract: `docs/architecture/contracts/<layer>.<domain>_<entity>.md`
-
-```markdown
-# Contract — <layer>.<domain>_<entity>
-
-- Description: <what one row represents, and the need it serves>
-- Location: s3://<layer>/<domain>_<entity>
-- Grain: one row per <...>
-- Primary / unique key: <columns>
-- History: current state | snapshot per <date column> | SCD2
-- Version order: <column that decides the latest version per key> | tie-break: <column> or default (exact duplicates dropped, conflicting versions rejected) (silver)
-- Deletes: not propagated | soft-delete via <column> | periodic overwrite
-- Scope filter: <condition on valid rows that are left out, or none>
-- Expected volume: <order of magnitude per run and in total>
-- Partitioning: <column or none>
-- Write mode: <merge on key | overwrite | merge on <columns>, recomputing <period>>
-- Upstream: <tables or sources>
-- Downstream: <tables or consumers>
-
-## Columns
-| Name | Type (Polars) | Nullable | Source | Description | Allowed values / format |
-|---|---|---|---|---|---|
-
-## Quality rules
-- QR-1 [run fails | run logs | test only]: <testable rule, e.g. "order_id is unique and non-null">
-- QR-2 [...]: <e.g. "amount_eur >= 0 for every row">
-- QR-3 [...]: <reconciliation with upstream>
-
-## Rejected table (silver)
-- Location: s3://silver/<domain>_<entity>_rejected
-- Columns: every column of `bronze.<domain>_<entity>` as read, technical columns included, plus `_reject_reason` (String, reasons joined with "; ").
-- Write mode: batch replace on `_batch_id`, as in bronze.
-- Rules:
-  - <condition> -> `_reject_reason = "<text>"`
-  - same key and same version order, different values -> `_reject_reason = "conflicting versions"`
-- Threshold: the run fails above 5 % of the rows read | <x> %, because <observation> | none, because <observation>
-
-## Changes
-- YYYY-MM-DD (#<ticket-id>): created.
-```
-
-- **Columns**: technical columns included (see "Technical columns per layer"). `Source` is the bronze column a silver column comes from (the rename mapping), or, in gold, the silver column or the formula (e.g. `sum(silver.shop_orders.amount_eur) where status = 'paid'`). `Allowed values / format` holds the unit, the allowed values or the format, and, for a nullable gold metric, what a null means.
-- **Personal data**: start the description with `[PII]` and say in which layers the column is kept (see "Personal data").
-- **Expected volume** gives the qa-analyst the bounds for the volume checks. Write it from the data observations.
-- Gold has no `Rejected table` section: a row that is wrong in gold is a silver defect.
-
-### Writing quality rules
+## Writing quality rules
 
 Each `QR-n` names the table, the columns, a comparison and its threshold, so the test has one obvious expected value. Cover the kinds that apply: uniqueness, completeness, validity, reconciliation, referential integrity, volume.
 
@@ -338,43 +166,14 @@ Each rule says where it is enforced:
 | `run logs` | `run()` computes it and logs it at `info` | Count reconciliation between layers |
 | `test only` | Nothing more than the transform: a test checks it | Value rules (the bad row is already rejected), metric formulas, referential integrity, volume bounds |
 
-Leave the default only when a breach must stop the pipeline (e.g. orphans that would make a gold metric wrong: `run fails`). The qa-analyst writes one test per rule, whatever its level; the data-engineer codes the `run fails` and `run logs` rules in `run()`, and the conformity review checks them.
+Leave the default level only when a breach must stop the pipeline (e.g. orphans that would make a gold metric wrong: `run fails`).
 
-### ADR: `docs/architecture/adr/NNNN-<title>.md`
+## When to write an ADR
 
-```markdown
-# ADR-NNNN — <title>
+Only for a choice that is hard to undo:
+- a breaking change to a table whose contract is on `main` (after the PO's answer);
+- an exception to a layer convention (`CLAUDE.md` 1.4);
+- a new dependency (after the PO's approval);
+- a history model: snapshot or SCD2.
 
-- Status: proposed | accepted | superseded by ADR-NNNN
-- Date: YYYY-MM-DD
-- Ticket: #<id>
-- Supersedes: ADR-NNNN | none
-
-## Context
-<The problem and its constraints.>
-
-## Evidence
-<The measured pressure: figures and how they were measured. For a convention exception or a breaking change, the fact that forces it.>
-
-## Decision
-
-## Alternatives considered
-<Each option and why it lost. The default is always one of them.>
-
-## Consequences
-<What gets easier, what gets harder, and what it would cost to reverse.>
-
-## Revisit when
-<The measure or event that would make this decision wrong.>
-```
-
-Write an ADR for:
-- a breaking schema change;
-- an exception to a layer convention;
-- a new dependency;
-- partitioning or incremental processing;
-- facts/dimensions in gold;
-- a history model (snapshot or SCD2);
-- any choice someone would question in six months.
-
-Don't write one for choices that follow the defaults: one line in the design's `Technical choices` is enough. When an ADR replaces another, set the old one's status to "superseded by ADR-NNNN" in the same commit.
+Why: these are the choices someone will question in six months, and undoing them costs a migration. Every other choice is one line in the design's `Technical choices`. Template: `references/adr.md`.
