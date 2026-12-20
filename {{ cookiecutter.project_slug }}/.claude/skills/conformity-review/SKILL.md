@@ -76,7 +76,7 @@ Report three kinds of findings, each with the quoted source line:
 - **Missing or partial**: a requirement with no code, or only part of it. Examples: a contract column absent, a rejection rule not implemented, a `QR-n` marked `run fails` not checked in `run()` or one marked `run logs` not computed or not logged, the rejection threshold not applied, an `AC-n` covered by no test.
 - **Implemented wrong**: the code is there but differs from its source:
   - schema, types, nullability, key, grain, write mode or partitioning differ from the contract;
-  - the `transform()` signature differs from the design, which breaks the QA tests written in parallel;
+  - the `transform()` signature differs from the design, or `run()` doesn't take the standard parameters (`medallion-architecture`, "Anatomy of a table module") or reads the constants or the clock instead of them, which breaks the QA tests written in parallel;
   - the order in `MODULES` differs from the design;
   - an inner join where a left join was specified, or aggregation keys that don't match the grain.
 - **Not asked for** (scope creep): behaviour that no source asks for, such as a filter not in the contract (silent data loss), an extra column or table, a default value filled in, or a parameter or option. Not asking for it is enough: the code does what the documents say, and nothing else.

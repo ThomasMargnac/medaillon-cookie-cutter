@@ -73,6 +73,7 @@ Every layer follows the same shape, so a reader always knows where the I/O is.
 """Silver table shop_orders: one row per order. Contract: docs/architecture/contracts/silver.shop_orders.md."""
 
 import logging
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -93,16 +94,30 @@ def transform(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     ...  # pure: no I/O, no clock, no environment; returns (valid, rejected)
 
 
-def run() -> None:
+def run(
+    source_uri: str = SOURCE_URI,
+    table_uri: str = TABLE_URI,
+    storage_options: dict[str, str] | None = STORAGE_OPTIONS,
+    run_ts: datetime | None = None,
+) -> None:
     """<numpy docstring>"""
-    raw = pl.scan_delta(SOURCE_URI, storage_options=STORAGE_OPTIONS).collect()
-    df, rejected = transform(raw)  # rejected: batch replace, see "Silver: conform"
+    run_ts = run_ts or datetime.now(UTC)
+    raw = pl.scan_delta(source_uri, storage_options=storage_options).collect()
+    df, rejected = transform(raw)  # rejected: batch replace at f"{table_uri}_rejected", see "Silver: conform"
     validate_columns(df, SCHEMA)
-    incremental_load(df, TABLE_URI, " AND ".join(f"source.{k} = target.{k}" for k in KEY), STORAGE_OPTIONS)
+    incremental_load(df, table_uri, " AND ".join(f"source.{k} = target.{k}" for k in KEY), storage_options)
     logger.info("silver.shop_orders: %d rows read, %d rows written", raw.height, df.height)
 ```
 
 The design gives the exact `transform()` signature: the qa-analyst writes its tests against it before the code exists. If a transform needs the run timestamp, the batch ID or the source name, they are parameters.
+
+`run()` always takes these four parameters, defaulting to the module's constants, so the runner calls it with no argument and the integration tests point it at `tmp_path` with a fixed `run_ts`:
+- `source_uri`: the upstream table, or the landing folder in bronze. A table with several inputs takes one `<input>_uri` per input instead (`orders_uri`, `customers_uri`);
+- `table_uri`: the table written. The rejected table is `f"{table_uri}_rejected"`;
+- `storage_options`: `STORAGE_OPTIONS`, or `None` for a local path;
+- `run_ts`: the run timestamp, timezone-aware UTC. It is read from the clock only here, when it is `None`, and passed to whatever stamps a time.
+
+Inside `run()`, use the parameters, never the constants.
 
 ## Bronze: ingest as received
 
@@ -115,7 +130,7 @@ Bronze keeps the source **as it was received**. No cleaning, no renaming, no bus
 - Keep the source column names. Only fix names Delta rejects (empty, duplicated): suffix them and note it in the `DELIVERY` comment.
 - **A new source column is kept**: the batch write merges the schema (`schema_mode="merge"`), and older rows read it as null. Silver ignores it until a ticket adds it to the contract.
 - Technical columns:
-  - `_ingested_at`: timestamp of the run (`add_timestamp_column(df, "_ingested_at")`);
+  - `_ingested_at`: `run_ts`, the run timestamp (`pl.lit(run_ts, dtype=pl.Datetime("us", "UTC"))`). Not `utils.schema.add_timestamp_column`, which reads the clock itself;
   - `_ingestion_date`: date of `_ingested_at`, the partition column;
   - `_source`: file name, or API endpoint and parameters (never a secret);
   - `_batch_id`: **deterministic** identifier of what was ingested: file name plus content hash, or endpoint plus extraction window. The same input gives the same `_batch_id`.
@@ -257,7 +272,7 @@ Keep `transform()` pure: return both frames (`tuple[pl.DataFrame, pl.DataFrame]`
 ```python
 validate_columns(valid, SCHEMA, skip_full_null_check=NULLABLE_COLUMNS)   # a missing contract column fails the run
 predicate = " AND ".join(f"source.{k} = target.{k}" for k in KEY)
-incremental_load(valid, TABLE_URI, predicate, STORAGE_OPTIONS)
+incremental_load(valid, table_uri, predicate, storage_options)
 ```
 
 - **Rejected table**: the bronze columns as read (technical columns included) plus `_reject_reason`, written with the same batch replace as bronze, so re-runs don't duplicate them. It is described in the silver contract's `Rejected table` section.
@@ -271,11 +286,11 @@ incremental_load(valid, TABLE_URI, predicate, STORAGE_OPTIONS)
 By default silver reads the whole bronze table and merges: idempotent and simple. When that becomes slow, the design (with an ADR) switches to a watermark taken **from the target table**, never from a side file. Silver must then carry `_ingested_at`:
 
 ```python
-target_exists = DeltaTable.is_deltatable(TABLE_URI, storage_options=STORAGE_OPTIONS)
-source = pl.scan_delta(SOURCE_URI, storage_options=STORAGE_OPTIONS)
+target_exists = DeltaTable.is_deltatable(table_uri, storage_options=storage_options)
+source = pl.scan_delta(source_uri, storage_options=storage_options)
 if target_exists:
     watermark = (
-        pl.scan_delta(TABLE_URI, storage_options=STORAGE_OPTIONS)
+        pl.scan_delta(table_uri, storage_options=storage_options)
         .select(pl.col("_ingested_at").max())
         .collect()
         .item()
@@ -326,7 +341,7 @@ validate_columns(df, SCHEMA)
 dupes = df.filter(pl.struct(KEY).is_duplicated())
 if dupes.height:
     raise ValueError(f"Duplicate keys on {KEY}: {dupes.select(KEY).unique().head(5).to_dicts()}")
-full_load(df, TABLE_URI, STORAGE_OPTIONS)
+full_load(df, table_uri, storage_options)
 ```
 
 Log rows read per input and rows written.

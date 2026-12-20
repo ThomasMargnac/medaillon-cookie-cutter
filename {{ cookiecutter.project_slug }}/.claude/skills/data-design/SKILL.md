@@ -227,7 +227,7 @@ A hypothetical pressure ("it might grow", "someone may need history") is not evi
 <New environment variables (names only, never values), what they hold, and whether they're secrets. They go in `.env.example`.>
 ```
 
-- The module table is what lets the data-engineer and the qa-analyst work in parallel. Give exact signatures: the run timestamp, the batch ID and the source name are parameters, never read inside `transform()`.
+- The module table is what lets the data-engineer and the qa-analyst work in parallel. Give exact `transform()` signatures: the run timestamp, the batch ID and the source name are parameters, never read inside `transform()`. `run()` has the standard parameters (`source_uri`, `table_uri`, `storage_options`, `run_ts`; `medallion-architecture`, "Anatomy of a table module"): name its signature only when a table has several inputs (one `<input>_uri` each).
 - `Technical choices` holds every choice, default or not, in one line. Only the ones the "Decisions at a glance" table records in an ADR get one.
 - `Risks` lists what could break the tables after delivery (source drift, key collisions, growth, late files), each with the rule, log or failure that reveals it.
 - The design doesn't list test fixtures: the qa-analyst builds them from the samples.
