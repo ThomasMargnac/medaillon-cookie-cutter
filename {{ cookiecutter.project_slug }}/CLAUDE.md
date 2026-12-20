@@ -160,7 +160,8 @@ Two of them apply everywhere: never use `print` (use `logging`), and never log s
 | Folder | What it tests | Runs on |
 |---|---|---|
 | `tests/unit/<layer>/` | Pure `transform()` functions and `utils/` helpers | Local, no Docker |
-| `tests/integration/<layer>/` | `run()` chains on fixtures, with Delta tables in `tmp_path` and `storage_options=None` | Local, no Docker |
+| `tests/integration/<layer>/` | One table's `run()` on fixtures, with Delta tables in `tmp_path` and `storage_options=None` | Local, no Docker |
+| `tests/integration/pipeline/` | Chains of `run()` across layers (bronze → silver → gold), same setup | Local, no Docker |
 
 - Unit and integration tests use the small anonymized sample files in `tests/fixtures/<source>/` and temporary directories (`tmp_path`). They never touch the real buckets.
 - A test's docstring names the `AC-n` / `QR-n` it covers (see 4.1 in `.claude/rules/coding-rules.md` and the `data-testing` skill).

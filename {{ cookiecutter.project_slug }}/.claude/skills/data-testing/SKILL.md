@@ -1,22 +1,17 @@
 ---
 name: data-testing
-description: How the QA analyst tests a medallion project with pytest and Polars. Covers the test matrix that maps each acceptance criterion and contract rule to its cases, assertions that pin down behaviour (mutation check, no tautology, realistic fixtures, safe parametrize IDs), unit tests of transform functions, integration tests on fixtures in tmp_path, reading pytest results and triaging failures, coverage, and the TEST comment. Use when writing, running or reporting tests.
+description: How tests are written, run and judged in this medallion project with pytest and Polars, by the qa-analyst (red-step tests, verification) and the data-engineer (tests of its utils/ helpers, reading the red tests and their failures). Covers the test matrix and the design techniques that turn each acceptance criterion and contract rule into cases, testing a quality rule by its enforcement level, assertions that pin down behaviour (mutation check, no tautology, realistic fixtures, safe parametrize IDs), personal data, unit tests of transform functions, integration tests of run() in tmp_path, fixture files and coverage. Its references cover reading pytest results, triaging failures, the TEST comment and the severities. Use when writing, running, triaging or reporting tests.
 ---
 
 # Data testing
 
 Tests are written **from the spec and the data contracts, not from the code**. A test whose expected value was read off the implementation proves nothing.
 
-## Test first
+This skill says **how** to test. **When** and in which order (red step, verification, re-test, a contested test) is in the qa-analyst's instructions; the TDD loop is in `CLAUDE.md` 3.
 
-Tests are the red step of Test Driven Development (`CLAUDE.md` 3): you write them **before** the data-engineer writes the code, from the signatures in the design. You never commit them: the data-engineer commits them with its code.
-
-1. Build the test matrix (below) from the contract and the acceptance criteria, then write the tests for the module.
-2. Run them (with `--continue-on-collection-errors`, see "Reading the results"). Each one must fail **for the right reason**: `ModuleNotFoundError` / `ImportError` because the module doesn't exist yet, or an assertion on the expected value. A test that fails on its own error (typo, broken fixture, wrong signature compared with the design) is fixed now. A test that already passes before the code exists tests nothing: rewrite it.
-3. Check them with `.venv/bin/pre-commit run --files <your test files>` (untracked files are skipped by `--all-files`).
-4. List the failing tests in your `TEST` comment to Data Engineer: they are its target. The data-engineer never changes them.
-
-Every blocking or major defect you report later also gets its reproduction test first (not committed): it fails until the fix, then the data-engineer commits it with the fix and it stays in the suite as a regression test.
+Read when needed:
+- [references/pytest-results.md](references/pytest-results.md): exit codes, reading a run, triaging a failure. Before judging any run.
+- [references/test-comment.md](references/test-comment.md): the `TEST` comment templates, `DEF-n` IDs and severities. Before posting a `TEST`.
 
 ## Traceability
 
@@ -29,20 +24,50 @@ def test_silver_shop_orders_qr2_amount_non_negative(...):
 
 ## Test matrix
 
-Completeness is measured with the matrix, not with a number of tests or a coverage percentage. Build it before writing any test and put it in the red-step `TEST` comment (template below). It has one row per case:
+Completeness is measured with the matrix, not with a number of tests or a coverage percentage. Build it before writing any test and put it in the red-step `TEST` comment. It has one row per case:
 
 | Requirement | Case | Technique | Level | Test |
 |---|---|---|---|---|
 | QR-2 | `amount_eur` = 0 is kept | Boundary values | unit | `test_silver_shop_orders_qr2_amount_zero_kept` |
 | QR-2 | `amount_eur` = -0.01 goes to `_rejected` (`negative_amount`) | Boundary values | unit | `test_silver_shop_orders_qr2_amount_negative_rejected` |
 | AC-1 | re-run of the same batch leaves silver unchanged | State transitions | integration | `test_silver_shop_orders_is_idempotent` |
+| QR-5 | between 1,000 and 50,000 rows per run | — | — | `Non couvert` : règle `test only` sans contrôle dans `run()`, invérifiable sur fixture |
 
-The techniques are those of the QA analyst's instructions. Rules:
+Rules:
 
 - **Expand each requirement into its cases.** "QR-2: `amount_eur >= 0`" is a heading, not one case: below, at and above the boundary, and null if the column is nullable.
 - **One assertion per independent case.** Each stated boundary (before / at / after), empty input, rejection reason or write-mode state gets its own row. A parametrized happy path doesn't stand in for any of them.
-- **Stop when a new case catches no new bug.** A case is worth adding when it would fail under a plausible bug that no other case catches (next section). Two inputs that take the same path and break the same way are one case: parametrize them or keep one.
-- **Every row ends with a test name**, or `Non couvert` with the reason (a `QUESTION`, a blocker). Never drop a row.
+- **Stop when a new case catches no new bug.** A case is worth adding when it would fail under a plausible bug that no other case catches (see "Mutation check"). Two inputs that take the same path and break the same way are one case: parametrize them or keep one.
+- **Every row ends with a test name**, or `Non couvert` with the reason (a `QUESTION`, a blocker, a rule nothing can check on a fixture). Never drop a row.
+
+### Design techniques
+
+Derive the cases from the contracts with these techniques, applied to data:
+
+| Technique | Applied to | Typical cases |
+|---|---|---|
+| Equivalence partitioning | Each typed column, each source format | One valid value per class; one invalid value per rejection reason |
+| Boundary values | Ranges, dates, lengths, volumes, thresholds | Min, max, just outside; null; empty string; empty input frame; a single row |
+| Decision tables | Rejection rules, gold rules with several conditions | One row per combination the contract defines, including a row that breaks several rules when the contract says which reason wins |
+| State transitions | Write modes: append per `_batch_id`, merge, overwrite | Empty target; first run; re-run with the same batch (idempotency); new batch; updated key; late or out-of-order row |
+| Negative testing | Structure and errors | Missing column, or wrong type in a typed source, fails before any write; a new source column is kept in bronze and ignored by silver (no failure); API error and retry; unreadable file |
+| Reconciliation | Between layers | Counts and totals bronze → silver + `_rejected` → gold |
+
+Data has its own traps: encodings and accents, separators and decimal commas, leading or trailing spaces, case, a duplicated key whose rows differ (which one wins), time zones and date formats. Cover the ones the source can produce.
+
+## Testing a quality rule by its enforcement level
+
+Each `QR-n` says where it is enforced (`data-design`, "Writing quality rules"). That decides the test:
+
+| Level | What the code does | Test | Assert |
+|---|---|---|---|
+| `run fails` | `run()` checks the rule and raises before writing | integration | The exception (`pytest.raises(<type>, match=<stable part>)`) **and** nothing written: the target and `_rejected` tables don't exist after a first run (`DeltaTable.is_deltatable(uri)` is false), or keep their version (`DeltaTable(uri).version()`) after a later one |
+| `run logs` | `run()` computes the figure and logs it | integration | The reconciliation, by reading each table back from its own URI (see "No tautology"). Never the log text |
+| `test only` | Nothing beyond the transform | unit | The output of `transform()` |
+
+- **Thresholds** (rejection rate, volume bounds marked `run fails`): one case just under the threshold (the run succeeds and writes) and one just over (it raises and writes nothing). With the default threshold, "fails above 5 %": 1 rejected row out of 20 passes (exactly 5 %), 1 out of 19 fails.
+- **Large inputs** for a threshold or a volume bound are built in `conftest.py` with Polars (`pl.int_range`, `pl.repeat`), deterministically, never with random sampling and never as a big file in `tests/fixtures/`.
+- **A `test only` rule that only real data can show** (a volume bound, a rate on the real source) has nothing to test on a fixture: give it a `Non couvert` row with that reason and a line in `Points d'attention`. It is not a `QUESTION`.
 
 ## Assertions that pin down behaviour
 
@@ -65,6 +90,8 @@ Typical bugs in a medallion pipeline, and the case that catches them:
 | Gold join | Inner instead of left, or fan-out | A fact with no match in the dimension; an exact row count at the grain |
 | Aggregation | Wrong function (`mean` for `sum`), wrong group key, nulls counted | Groups of at least two rows with different values, and a null in the metric |
 | Dates and time zones | Naive vs UTC, wrong day | A timestamp near midnight in the source's time zone |
+| `run fails` rule | Checked after the write, or not at all | A breach: assert the exception and that no table was written |
+| Hashed `[PII]` column | No normalization before hashing, or the raw value kept | Two spellings of one value (case, spaces) giving the same hand-computed hash |
 
 ### No tautology
 
@@ -82,7 +109,7 @@ Never give the parameter under test a value that makes the bug invisible. Empty 
 |---|---|---|
 | Deduplication | One row per key | At least two rows for one key, with different values and `_ingested_at` |
 | Merge | Empty target table only | Target already holding the key, plus a new key |
-| Idempotency | Two runs on two different `tmp_path` targets | Two runs on the same target |
+| Idempotency | Two runs on two different `tmp_path` targets | Two runs on the same target, with two different `run_ts` |
 | Aggregation | One row per group (`sum` = `mean` = `max`) | Several rows per group, with different values |
 | Join | Every key matches (inner = left) | One key without a match |
 | Rejection rate threshold | No rejected row | Rejected rows just under and just over the threshold |
@@ -93,8 +120,8 @@ Never give the parameter under test a value that makes the bug invisible. Empty 
 Assert what a document defines: columns, types, values, keys, `_reject_reason`, counts. Don't make a test depend on what no document defines, or it fails on a harmless change:
 
 - row order: `check_row_order=False` unless the contract defines an order (Polars `unique` and `group_by` don't keep it by default);
-- log messages, the number of calls to an internal helper, the full text of an error message (match its stable part with `match=`);
-- a clock-dependent value (`_ingested_at`): the design passes the run timestamp as a parameter; assert the exact value you passed. If the design doesn't, that is a testability gap: post a `QUESTION`.
+- log messages, the number of calls to an internal helper, the full text of an error message (match its stable part with `match=`). The one exception is personal data, below: its absence from the logs is a rule;
+- the clock: `run()` and the transforms that stamp a time take it as a parameter (`run_ts`). Pass a fixed, timezone-aware value and assert exactly that value. If the design's signature has no such parameter, that is a testability gap: post a `QUESTION`.
 
 Strengthen weak assertions:
 
@@ -112,77 +139,89 @@ Strengthen weak assertions:
 - Test IDs end up in the pytest output and in the `TEST` comment. With `lf("df_<function>_<case>")`, the ID is the fixture name: good. With literal values, pytest builds the ID from the data, so pass explicit `ids=["comma_decimal", "null_key"]`: short, ASCII, naming the case. Accents, control characters, long strings and personal-looking values belong in the data, never in the ID.
 - Never clean up a tricky value (an accent, a non-breaking space, a control character) to make a test or a report easier: it is the case being tested.
 
-## Level 1: unit (`tests/unit/<layer>/test_<module>.py`)
+## Personal data
+
+For each column marked `[PII]` in a contract, test what the contract says about it:
+
+- **Absent from gold** (the default): the schema assertion against the contract already proves it. Don't add a separate `not in columns` test.
+- **Hashed in gold**: the expected hash is a literal in the test, computed once by hand from the normalized value, with the normalized input in a comment. The input frame holds two spellings of the same value (`" Jane.Doe@Example.com"`, `"jane.doe@example.com"`): both must give that literal.
+- **Never in the logs**: run `run()` with `caplog.set_level(logging.DEBUG)` and assert that no `[PII]` value of the fixture appears in any `record.getMessage()`, rejected rows included.
+- Kept in bronze, silver and `_rejected`: nothing to test beyond the schema.
+
+The values themselves are fake (see "Fixture files").
+
+## Unit tests (`tests/unit/<layer>/test_<module>.py`)
 
 - Test each `transform()` behaviour, using the signature from the design: casting, rejection rules, deduplication, joins, aggregations, technical columns.
-- **Small inline DataFrames** (2 to 5 rows). Each row exists for a reason: the duplicate, the null key, the malformed value.
-- Use **hand-computed** expected values, compared with `polars.testing.assert_frame_equal`.
+- **Input frames live in the layer's `conftest.py`**, as fixtures named `df_<function>_<case>` and passed with `pytest_lazy_fixtures.lf`. Each one is small (2 to 5 rows), and each row carries a comment naming its case: the duplicate, the null key, the malformed value.
+- **The expected frame is written literally in the test**, next to its assertion, with hand-computed values, and compared with `polars.testing.assert_frame_equal`.
 - Error paths: `pytest.raises(ValueError, match=...)`.
-- Follow the existing style in `tests/unit/utils/`: fixtures in the layer's `conftest.py`, named `df_<function>_<case>`; `pytest_lazy_fixtures.lf` for parametrization; a string block at the top of the file listing what the tests ensure.
+- A string block at the top of each test file lists what its tests ensure.
+- `tests/unit/utils/` is the model for this structure (conftest, naming, `lf`, string block). Its assertions predate this skill: follow "Assertions that pin down behaviour", not them.
+- The data-engineer's tests of a new `utils/` helper follow the same rules, in `tests/unit/utils/`.
 
-## Level 2: integration (`tests/integration/<layer>/`)
+## Integration tests
 
-- Chain `run()` calls on **fixtures** (`tests/fixtures/<source>/`: small, anonymized real-format samples). Delta tables live in `tmp_path`, with `storage_options=None`. No Docker.
-- Test at least:
-  - a bronze ingestion per source format (encoding, separator, real headers);
-  - **idempotency**: run twice, same tables (`assert_frame_equal(..., check_row_order=False)`);
-  - the bronze -> silver -> gold chain for the main acceptance criteria;
-  - rejected rows landing in `_rejected` with the expected reasons.
-- APIs: never call the real API. Monkeypatch the fetch function to return recorded responses from `tests/fixtures/`, including a paginated case and an error or retry case.
-  - Patch the name **where the module under test looks it up**: `monkeypatch.setattr("{{ cookiecutter.project_slug }}.bronze.shop_api.fetch_page", fake)`, not the library or the module that defines it, or the real call still happens.
-  - A test that needs more than three patches means the design has no seam for it: report it as a testability gap, don't patch internals.
+| Folder | What it tests |
+|---|---|
+| `tests/integration/<layer>/` | One table's `run()` |
+| `tests/integration/pipeline/` | A chain of `run()` calls across layers (bronze → silver → gold) |
+
+`run()` takes its inputs and outputs as parameters, defaulting to the module's constants (`medallion-architecture`, "Anatomy of a table module"): `source_uri` (one `<input>_uri` per input when there are several), `table_uri`, `storage_options` and `run_ts`. Tests pass paths in `tmp_path`, `storage_options=None` and a fixed `run_ts`; the rejected table is at `f"{table_uri}_rejected"`. No Docker, no real bucket.
+
+Test at least:
+- a bronze ingestion per source format (encoding, separator, real headers), from `tests/fixtures/<source>/`;
+- **idempotency** of each table (below);
+- each `run fails` rule, and the `run logs` reconciliation;
+- rejected rows landing in `_rejected` with the expected reasons;
+- the bronze → silver → gold chain for the main acceptance criteria, in `tests/integration/pipeline/`.
+
+**Idempotency** is tested like a real re-run: the same input, the same target, a **later** `run_ts`.
+- Bronze stamps the run time: compare every column except `_ingested_at` and `_ingestion_date`, then assert that the replaced batch carries the second `run_ts`.
+- Silver and gold read no clock: compare the whole table.
 
 ```python
-def test_silver_shop_orders_is_idempotent(tmp_path, bronze_shop_orders_df):
-    bronze, silver = str(tmp_path / "bronze"), str(tmp_path / "silver")
-    full_load(bronze_shop_orders_df, bronze)
-    run(source_uri=bronze, table_uri=silver, storage_options=None)
-    first = pl.read_delta(silver)
-    run(source_uri=bronze, table_uri=silver, storage_options=None)
-    assert_frame_equal(pl.read_delta(silver), first, check_row_order=False)
+FIXTURES = Path(__file__).parents[2] / "fixtures"
+RUN_1 = datetime(2026, 3, 1, 23, 30, tzinfo=UTC)
+RUN_2 = datetime(2026, 3, 2, 8, 0, tzinfo=UTC)
+CLOCK_COLUMNS = ["_ingested_at", "_ingestion_date"]
+
+
+def test_bronze_shop_orders_rerun_same_batch_is_idempotent(tmp_path):
+    """AC-1: re-ingesting the same file changes nothing but the run time."""
+    landing, table = str(FIXTURES / "shop"), str(tmp_path / "shop_orders")
+    run(source_uri=landing, table_uri=table, storage_options=None, run_ts=RUN_1)
+    first = pl.read_delta(table)
+    run(source_uri=landing, table_uri=table, storage_options=None, run_ts=RUN_2)
+    second = pl.read_delta(table)
+    assert_frame_equal(second.drop(CLOCK_COLUMNS), first.drop(CLOCK_COLUMNS), check_row_order=False)
+    assert second["_ingested_at"].unique().to_list() == [RUN_2]
 ```
+
+**APIs**: never call the real API. Monkeypatch the fetch function to return recorded responses from `tests/fixtures/`, including a paginated case and an error or retry case.
+- Patch the name **where the module under test looks it up**: `monkeypatch.setattr("{{ cookiecutter.project_slug }}.bronze.shop_api.fetch_page", fake)`, not the library or the module that defines it, or the real call still happens.
+- A test that needs more than three patches means the design has no seam for it: report it as a testability gap, don't patch internals.
+
+## Fixture files (`tests/fixtures/<source>/`)
+
+Built by the qa-analyst from the samples in `data/landing/<source>/`, committed by the data-engineer with the tests.
+
+- **Small**: about 20 rows per file at most, each one there for a case. Larger volumes are generated in `conftest.py` (see "Thresholds").
+- **Same format as the source**: encoding, separator, decimal comma, BOM, header row, footer lines, quoting. The bytes that make the source hard to read are the point: check them after writing the file (`file`, or by reading its bytes), since an editor can silently re-encode it.
+- **Anonymized**: fake names, emails on `example.com`, fictitious phone numbers, identifiers replaced while keeping their format (length, prefix, leading zeros). Keep amounts and dates, or shift them consistently without moving a value across a boundary under test. No real personal data, and no secret or token, including in the headers of a recorded API response.
+- **Documented**: a `README.md` in the folder lists each file and, for each row or record, the case it carries.
+- **API responses**: one JSON file per recorded response, named after its scenario (`orders_page_1.json`, `orders_page_2_last.json`). Errors (429, 5xx, timeout) are raised by the fake fetch function, not stored as files.
 
 ## Running
 
 ```bash
 .venv/bin/pytest tests/unit tests/integration --cov   # unit + integration, with coverage (fails under 80 %)
+.venv/bin/pre-commit run --files <test files>         # new, untracked test files
 ```
 
-During the red step, the code doesn't exist yet. List the tests that can't import or fail, and that's expected. Don't weaken a test to make it pass.
+During the red step, the code doesn't exist yet: run with `--continue-on-collection-errors` and check that each test fails for the right reason ([references/pytest-results.md](references/pytest-results.md)). Don't weaken a test to make it pass.
 
-Test code passes `.venv/bin/pre-commit run --all-files` like the rest: ruff, mypy (annotations optional in `tests/`, but the bodies are type-checked) and gitleaks. Use `logging` or assertions, never `print`. Fixtures contain no secret and no real personal data.
-
-### Reading the results
-
-A run is judged on its exit code and its summary line, never on a partial view of the output.
-
-| Exit code | Meaning |
-|---|---|
-| 0 | Every collected test passed (skipped ones included: count them) |
-| 1 | At least one test failed, or coverage is under 80 % with every test passing (`Required test coverage of 80% not reached`): that one is a coverage defect, not a failing test |
-| 2 | Interrupted, usually by a collection error: **no test ran** |
-| 5 | No test collected: a path, a `-k` filter or a node ID that matches nothing. Check the command |
-
-- **Red step**: an `ImportError` in a test file is a collection error, and by default pytest then runs no test at all, in any file. Add `--continue-on-collection-errors` so the other files still run and you can check that each test fails for the right reason.
-- **Count what ran.** `--collect-only -q` lists the collected tests: check that every test of the matrix is there. `-rfEs` prints the failures, errors and skips with their reason at the end of the run.
-- **A skipped test isn't a passed test.** Report it in the `Ignorés` column with its reason, and say in `Points d'attention` that it didn't run.
-- **Keep the exit code.** Don't pipe pytest into `tail` or `grep`: the exit code becomes the filter's. Read the full output, or redirect it to a file and read that.
-- **Report the last run only.** The figures in the `TEST` comment come from the summary line of the final run, on the commit you tested. After any change to a test, run again.
-
-### Triaging a failure
-
-Read the error before touching anything. The expected value is never moved toward the actual output: if your hand computation was wrong, recompute it from the document and say so in the comment.
-
-| Symptom | Phase | Meaning | Action |
-|---|---|---|---|
-| `ModuleNotFoundError` / `ImportError` on the module under test | Red | Expected: the code doesn't exist yet | List it in the `TEST` comment |
-| `fixture 'x' not found`, `NameError`, `SyntaxError`, an error raised in `conftest.py` or while building a fixture | Any | Test defect | Fix your test |
-| `ColumnNotFoundError` / `SchemaError` raised from a fixture | Any | The fixture doesn't match the contract | Fix the fixture from the contract |
-| `TypeError` (unexpected or missing argument) calling `transform()` or `run()` | Red | Your call doesn't match the design's signature | Fix the test from the design |
-| Same, or `ImportError` on a name the design defines | Verification | The code doesn't match the design | Defect, quoting the design |
-| `AssertionError` from `assert_frame_equal` or a rule check | Verification | Code defect or contract ambiguity | Diagnose and classify (QA analyst's instructions) |
-| A test passes, fails on reruns or depends on the test order | Any | Non-determinism: row order, clock, shared path | In the test (no `check_row_order=False`, a shared target), fix it. In the code (`unique` with `keep="any"`, a merge on a non-unique key), it's a defect |
-| A test passes before the code exists | Red | The test tests nothing | Rewrite it (mutation check) |
+Test code passes pre-commit like the rest: ruff, mypy (annotations optional in `tests/`, but the bodies are type-checked) and gitleaks. Use `logging` or assertions, never `print`.
 
 ## Coverage
 
@@ -190,70 +229,3 @@ Read the error before touching anything. The expected value is never moved towar
 - Under the threshold, or a contract rule in a `Missing` line: write the missing test from the contract. If the uncovered code isn't described by any document, it's either a contract gap or dead code: report it as a defect, don't write a test from the code.
 - Never write a test whose only purpose is to execute lines: every test asserts a behaviour from a document. Never lower the threshold or add `# pragma: no cover`.
 - Reaching 80 % proves that lines ran, not that rules hold: a merge can be fully covered and still never be tested on an existing key. The matrix decides when the tests are complete; coverage is a check on top.
-
-## TEST comment on the ticket
-
-In French, following the template in `CLAUDE.md` 2.4, with these sections after the four items. Each iteration is a new comment: never edit a past one.
-
-- **Red step**: to Data Engineer, with the matrix and the failing tests. The status stays `In progress`.
-- **Verification**: to Project Manager, with the sections below. Set `Tested` (every criterion OK, no blocking or major defect) or `Test failed`.
-
-In both, cite **exact test names** (`test_silver_shop_orders_qr2_amount_zero_kept`), never a file or an area ("tests silver"). A requirement with no test gets a `Non couvert` row with the reason. It is never left out.
-
-```markdown
-[QA Analyst → Data Engineer] TEST — Étape rouge : N tests en échec
-
-- Fait : tests écrits pour <modules> à partir du design et des contrats. Branche `<branche>` (commit `<id>`).
-- Livrables :
-    - Branche : `<branche>` (commit `<id>`)
-    - Fichiers : <fichiers de test, non commités>
-- Points d'attention : <hypothèses, risques couverts en priorité, cas non couverts et pourquoi>.
-- Attendu : implémentation jusqu'au vert, sans modifier les tests.
-
-### Matrice de tests
-| Exigence | Cas | Technique | Niveau | Test |
-|---|---|---|---|---|
-| QR-2 (silver.shop_orders) | amount_eur = 0 conservé | Valeurs limites | unit | test_silver_shop_orders_qr2_amount_zero_kept |
-
-### Tests en échec
-| Test | Raison de l'échec |
-|---|---|
-| tests/unit/silver/test_shop_orders.py (tout le fichier) | ModuleNotFoundError : module absent |
-| test_silver_shop_orders_qr3_unknown_currency_rejected | AssertionError : module existant, la règle QR-3 n'est pas encore implémentée (0 ligne rejetée, 1 attendue) |
-```
-
-```markdown
-[QA Analyst → Project Manager] TEST — Vérification, itération N : OK | KO
-
-- Fait : <périmètre testé : tables, modules>. Branche `<branche>` (commit `<id>`).
-- Livrables :
-    - Branche : `<branche>` (commit `<id>`)
-    - Fichiers : <tests de reproduction non commités, le cas échéant>
-- Points d'attention : <défauts mineurs, tests ignorés ou non lancés et pourquoi>.
-- Attendu : <recette du PO | correction par le Data Engineer>.
-
-### Tests lancés
-| Niveau | OK | KO | Ignorés |
-|---|---|---|---|
-
-### Couverture du code
-Couverture de `src/` : NN % (seuil 80 %). Fichiers sous le seuil : ...
-
-### Couverture des exigences
-| Exigence | Tests |
-|---|---|
-| AC-1 | test_... |
-| QR-2 (silver.shop_orders) | test_... |
-
-### Défauts
-| ID | Gravité | Description | Reproduction | Défaut de code ou ambiguïté du contrat ? |
-|---|---|---|---|---|
-| DEF-1 | majeur | order_id en double dans silver | `pytest tests/integration/silver/test_shop_orders.py::test_..._key_unique` | Code |
-```
-
-`DEF-n` IDs are local to the ticket: keep the same ID for the same defect across iterations. Agents never create a work package for a defect: the PO decides whether one deserves its own ticket.
-
-Severities:
-- **bloquant**: wrong or lost data in a gold output, a non-idempotent run, a crash, a regression (a test that passed before now fails), a secret found by gitleaks;
-- **majeur**: a contract rule violated, an acceptance criterion not met, coverage under 80 %, a mypy error in `src/`;
-- **mineur**: cosmetic, a log or a message, no effect on the data. Listed in `Points d'attention`; doesn't prevent `Tested`.
