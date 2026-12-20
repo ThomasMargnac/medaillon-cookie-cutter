@@ -44,7 +44,7 @@ Derive the cases from the contracts with these techniques, applied to data:
 | Boundary values | Ranges, dates, lengths, volumes | Min, max, just outside; null; empty string; empty input frame; a single row |
 | Decision tables | Rejection rules, gold rules with several conditions | One row per combination the contract defines, including a row that breaks several rules when the contract says which reason wins |
 | State transitions | Write modes: append per `_batch_id`, merge, overwrite | Empty target; first run; re-run with the same batch (idempotency); new batch; updated key; late or out-of-order row |
-| Negative testing | Structure and errors | Missing or unexpected column, or wrong type in a typed source, fails before any write; API error and retry; unreadable file |
+| Negative testing | Structure and errors | Missing column, or wrong type in a typed source, fails before any write; a new source column is kept in bronze and ignored by silver (no failure); API error and retry; unreadable file |
 | Reconciliation | Between layers | Counts and totals bronze → silver + `_rejected` → gold |
 
 Data has its own traps: encodings and accents, separators and decimal commas, leading or trailing spaces, case, a duplicated key whose rows differ (which one wins), time zones and date formats. Cover the ones the source can produce.

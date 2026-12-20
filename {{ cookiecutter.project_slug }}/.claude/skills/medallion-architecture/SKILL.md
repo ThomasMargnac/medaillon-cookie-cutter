@@ -7,6 +7,8 @@ description: End-to-end patterns for the bronze -> silver -> gold medallion pipe
 
 One pipeline, three layers, data flowing one way. Each layer has **one responsibility**, so any table can be rebuilt from the layer before it.
 
+This skill says **how** each layer is coded. **Which** choice to make (grain, key, types, history, ties, rejection threshold, gold shape, write mode, partitioning, incremental processing) is decided in the `data-design` skill and written in the contract: follow the contract.
+
 ```
 data/landing/<source>/ | REST API
         │  ingest as received (append per _batch_id)
@@ -38,18 +40,18 @@ Names: table `<layer>.<domain>_<entity>` -> `s3://<layer>/<domain>_<entity>`, mo
 - **One table = one module**, registered in its layer's `__main__.py` (`MODULES`) in dependency order. Each exposes `run()` with no arguments.
 - **Delta everywhere**, written with `utils.load` (`full_load`, `incremental_load`) or `deltalake`, with `utils.config.STORAGE_OPTIONS`.
 - **The contract is the schema**: `SCHEMA` and `KEY` constants are copied from `docs/architecture/contracts/<layer>.<domain>_<entity>.md`, never inferred from the data past bronze.
-- **Technical columns in bronze** (`_ingested_at`, `_ingestion_date`, `_source`, `_batch_id`), carried downstream as the contract says, for lineage.
-- **Quality rules between bronze and silver**: bad values go to `<table>_rejected` with a `_reject_reason`; structural drift fails the run.
+- **Technical columns in bronze** (`_ingested_at`, `_ingestion_date`, `_source`, `_batch_id`); silver carries `_batch_id`, `_source` and `_ingested_at` of the kept version, gold none (`data-design`, "Technical columns per layer").
+- **Quality rules between bronze and silver**: bad values go to `<table>_rejected` with a `_reject_reason`; a missing or retyped column fails the run.
+- **Quality rules marked `run fails` or `run logs`** in the contract are coded in `run()`; `test only` rules need nothing beyond the transform.
 - **Validate the schema before every write** (`validate_columns`) and **check after each layer**: rows read = rows written + rejected + duplicates dropped (+ rows filtered on purpose, as the contract says), logged at `info`.
 - **Idempotent**: running a module twice on the same input gives the same table. A run that fails halfway is simply run again: no state outside the tables.
 - **Run in order**: bronze, then silver, then gold. The runner stops at the first failure, so a downstream table is never built on a failed upstream one.
 
 ### Prefer
 
-- **Full reads, then merge**, while the data is small: it is idempotent and simple. Switch to incremental processing (watermark) only when a full read becomes slow, with an ADR.
+- **Full reads, then merge**: it is idempotent and simple. Incremental processing (watermark) only when the design asks for it (`data-design`).
 - **The lazy API** for reads (`pl.scan_delta`), selecting the needed columns and filtering early, then one `collect()`.
 - **Pure `transform()` functions** (DataFrames and plain values in, DataFrame out), with all I/O, the clock and the environment in `run()`.
-- **Aggregate or wide tables in gold** for one dashboard or one endpoint; facts/dimensions only when several needs share dimensions.
 - **Helpers in `utils/`** only once a second table needs them, with unit tests.
 
 ### Avoid
@@ -61,7 +63,7 @@ Names: table `<layer>.<domain>_<entity>` -> `s3://<layer>/<domain>_<entity>`, mo
 - Hardcoded endpoints or credentials: `STORAGE_OPTIONS` and environment variables only.
 - Collecting a whole table to count it or to read one column; row-wise Python (`map_elements`, `iter_rows`); pandas or Spark.
 - `vacuum`, or any delete or overwrite of existing data, without the PO's go-ahead (stop case, `CLAUDE.md` 2.5).
-- Partitioning small tables: only bronze by `_ingestion_date`, elsewhere only past a few million rows read by that column, with an ADR.
+- Partitioning a table the contract doesn't partition (bronze: `_ingestion_date`; elsewhere only with an ADR, `data-design`).
 
 ## Anatomy of a table module
 
@@ -82,19 +84,19 @@ logger = logging.getLogger(__name__)
 
 SOURCE_URI = "s3://bronze/shop_orders"
 TABLE_URI = "s3://silver/shop_orders"
-SCHEMA = pl.Schema({"order_id": pl.Int64, "amount_eur": pl.Float64, "order_date": pl.Date})
+SCHEMA = pl.Schema({"order_id": pl.Int64, "amount_eur": pl.Decimal(18, 2), "order_date": pl.Date})
 KEY = ["order_id"]
 
 
-def transform(df: pl.DataFrame) -> pl.DataFrame:
+def transform(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
     """<numpy docstring, see .claude/rules/coding-rules.md 4.1>"""
-    ...  # pure: no I/O, no clock, no environment
+    ...  # pure: no I/O, no clock, no environment; returns (valid, rejected)
 
 
 def run() -> None:
     """<numpy docstring>"""
     raw = pl.scan_delta(SOURCE_URI, storage_options=STORAGE_OPTIONS).collect()
-    df = transform(raw)
+    df, rejected = transform(raw)  # rejected: batch replace, see "Silver: conform"
     validate_columns(df, SCHEMA)
     incremental_load(df, TABLE_URI, " AND ".join(f"source.{k} = target.{k}" for k in KEY), STORAGE_OPTIONS)
     logger.info("silver.shop_orders: %d rows read, %d rows written", raw.height, df.height)
@@ -111,6 +113,7 @@ Bronze keeps the source **as it was received**. No cleaning, no renaming, no bus
 - **Text formats (CSV, Excel, HTML) are stored as all-String columns.** Typing belongs to silver. A failed cast must never block ingestion.
 - Already-typed formats (Parquet, JSON, API responses) keep their native types. Nested JSON objects stay as Struct/List columns, or as a JSON string if their shape varies.
 - Keep the source column names. Only fix names Delta rejects (empty, duplicated): suffix them and note it in the `DELIVERY` comment.
+- **A new source column is kept**: the batch write merges the schema (`schema_mode="merge"`), and older rows read it as null. Silver ignores it until a ticket adds it to the contract.
 - Technical columns:
   - `_ingested_at`: timestamp of the run (`add_timestamp_column(df, "_ingested_at")`);
   - `_ingestion_date`: date of `_ingested_at`, the partition column;
@@ -134,6 +137,7 @@ def append_batch(df: pl.DataFrame, table_uri: str, batch_id: str, storage_option
         mode="overwrite",
         predicate=f"_batch_id = '{escaped}'",
         partition_by=["_ingestion_date"],
+        schema_mode="merge",  # a new source column is added, not refused
         storage_options=storage_options,
     )
 ```
@@ -216,23 +220,26 @@ Silver = **one clean table per business entity**, typed as in its contract and d
 
 ### Transformation steps
 
-1. **Rename** with an explicit mapping dict, as in the contract (`df.rename(RENAMES)`).
+1. **Rename** with an explicit mapping dict, taken from the `Source` column of the contract (`df.rename(RENAMES)`).
 2. **Clean strings**: `str.strip_chars()`. Turn empty strings and the placeholders listed in the contract (`""`, `"-"`, `"N/A"`) into null.
-3. **Parse and cast** each column with `strict=False`. European decimals: `str.replace(",", ".")` before casting (or `parse_european_decimal_columns`). Dates: `str.to_date(format, strict=False)` / `str.to_datetime(...)`.
+3. **Parse and cast** each column to its contract type with `strict=False` (money: `pl.Decimal(18, 2)`). European decimals: `str.replace(",", ".")` before casting (or `parse_european_decimal_columns`). Dates: `str.to_date(format, strict=False)` / `str.to_datetime(...)`.
 4. **Flag invalid rows** instead of failing the whole run:
    - a value that was present but failed to parse;
    - a null in a non-nullable column or in the key;
    - a value outside the allowed values in the contract.
 5. **Split**: valid rows continue; invalid rows go to `_rejected` with the **raw values** and a `_reject_reason`.
-6. **Deduplicate on `KEY`**, keeping the latest: `df.sort("_ingested_at").unique(subset=KEY, keep="last", maintain_order=True)`. A merge fails if the source has duplicate keys, so this step is mandatory.
-7. **Select the contract columns** in order (`cast_to_schema(df, SCHEMA)` or `df.select(SCHEMA.names())`).
+6. **Deduplicate on `KEY`**, in three moves (a merge fails if the source has duplicate keys, so this step is mandatory):
+   - among rows with the same key **and** the same version order value (the contract's `Version order`, `_ingested_at` by default), drop exact duplicates (same values on every non-technical column), counted as duplicates dropped;
+   - rows still sharing a key and a version order value are conflicting versions: all of them go to `_rejected` with `_reject_reason = "conflicting versions"`;
+   - keep the latest version per key: `df.sort(VERSION_ORDER).unique(subset=KEY, keep="last", maintain_order=True)`.
+7. **Select the contract columns** in order (`cast_to_schema(df, SCHEMA)` or `df.select(SCHEMA.names())`). A bronze column the contract doesn't list is dropped here: log a warning naming it.
 
 Pattern for steps 3 to 5:
 
 ```python
 typed = raw.with_columns(
     pl.col("order_id").cast(pl.Int64, strict=False),
-    pl.col("amount").str.replace(",", ".").cast(pl.Float64, strict=False),
+    pl.col("amount").str.replace(",", ".").cast(pl.Decimal(18, 2), strict=False),
 )
 reasons = pl.concat_list(
     pl.when(pl.col("order_id").is_null()).then(pl.lit("null key: order_id")),
@@ -243,19 +250,19 @@ valid = flagged.filter(pl.col("_reject_reason") == "").drop("_reject_reason")
 rejected = raw.with_columns(flagged["_reject_reason"]).filter(pl.col("_reject_reason") != "")
 ```
 
-Keep `transform()` pure: return both frames (`tuple[pl.DataFrame, pl.DataFrame]`) or expose `split_valid_rejected()` separately, as the design says.
+Keep `transform()` pure: return both frames (`tuple[pl.DataFrame, pl.DataFrame]`, valid then rejected) or expose `split_valid_rejected()` separately, as the design says.
 
 ### Writing (in `run()`)
 
 ```python
-validate_columns(valid, SCHEMA, skip_full_null_check=NULLABLE_COLUMNS)   # schema drift fails the run
+validate_columns(valid, SCHEMA, skip_full_null_check=NULLABLE_COLUMNS)   # a missing contract column fails the run
 predicate = " AND ".join(f"source.{k} = target.{k}" for k in KEY)
 incremental_load(valid, TABLE_URI, predicate, STORAGE_OPTIONS)
 ```
 
-- **Rejected table**: keep `_batch_id` on the rejected rows and write them with the same batch replace as bronze, so re-runs don't duplicate them.
-- **Missing or unexpected columns** (schema drift in bronze) fail the run. Rejection is for bad values, not a broken structure.
-- **Rejection rate**: if the contract sets a threshold (e.g. more than 5 % rejected), fail above it. Bad data must not flow silently.
+- **Rejected table**: the bronze columns as read (technical columns included) plus `_reject_reason`, written with the same batch replace as bronze, so re-runs don't duplicate them. It is described in the silver contract's `Rejected table` section.
+- **A missing or retyped column** fails the run before any write. Rejection is for bad values, not a broken structure. An unexpected bronze column is not drift for silver: it is dropped at step 7 with a warning.
+- **Rejection rate**: fail before any write above the contract's threshold (5 % of the rows read by default). Bad data must not flow silently.
 - A merge doesn't delete rows that disappeared from the source. If deletions matter, the contract says how (soft-delete flag, periodic overwrite).
 - Log rows read, valid, rejected, duplicates dropped and written.
 
@@ -289,12 +296,14 @@ Gold = **business-ready tables, one per need documented in a ticket** (a dashboa
 - Reads from **silver only**, never bronze.
 - One stated **grain** per table, and `KEY` = the grain columns, validated unique before writing.
 - `SCHEMA` copied from the contract. **The columns are a contract with the consumer**: renaming, removing or retyping a column is a breaking change. It needs a contract update, an ADR, and, once the contract is on `main`, the PO's approval (`CLAUDE.md` 2.5).
-- **Write**: `full_load` (overwrite) by default, since gold tables are cheap to recompute. A merge only when the contract says so (large history, partial recompute).
+- **Write** as the contract says: `full_load` (overwrite) by default, `incremental_load` when the contract says merge.
+- No technical columns and no personal data unless the contract lists them (`data-design`).
 
 ### Shapes
 
-- **Aggregate or wide table** (the default): one table serving one dashboard or one endpoint, with dimensions denormalized next to the metrics.
-- **Facts/dimensions**: when several gold needs share dimensions. `dim_*` has one row per member with a stable key; `fact_*` holds the measures at the event grain with the dimension keys.
+The contract says which shape (the rule is in `data-design`):
+- **Aggregate or wide table**: one table serving one dashboard or one endpoint, with dimensions denormalized next to the metrics.
+- **Facts/dimensions**: `dim_*` has one row per member with a stable key; `fact_*` holds the measures at the event grain with the dimension keys.
 
 ### Building the table
 
@@ -305,11 +314,7 @@ Gold = **business-ready tables, one per need documented in a ticket** (a dashboa
    ```
 3. **Aggregations**: `group_by(KEY).agg(...)`. Name each metric explicitly, with the unit in the name (`revenue_eur`, `nb_orders`).
 4. **Precompute** what consumers would otherwise recompute: labels, flags, ratios, period columns.
-5. **Types**:
-   - flat columns only (no List or Struct);
-   - `pl.Date` for days, `pl.Datetime` in UTC for timestamps;
-   - `pl.Float64` for amounts, or `pl.Decimal` when exact cents matter.
-   For each nullable metric, the contract says what a null means.
+5. **Types** as in the contract (rules in `data-design`, "Columns: types and names"): flat columns only, money in `pl.Decimal(18, 2)`. For each nullable metric, the contract says what a null means.
 6. **Sort** by the column consumers filter on most (usually the date) before writing: Delta file statistics then let readers skip files.
 
 `transform()` takes one DataFrame argument per silver input, so the tests don't need storage.
@@ -331,7 +336,7 @@ Log rows read per input and rows written.
 ### Adding a source, from landing to gold
 
 1. **Look at the data**: a sample of the source (columns, types, nulls, key candidates, formats, encoding, volume).
-2. **Contracts**: one per table, including `_rejected` tables, with grain, key, write mode and `QR-n` reconciliation rules (`data-design` skill).
+2. **Contracts**: one per table (the `_rejected` table is a section of the silver contract), with grain, key, write mode and `QR-n` reconciliation rules (`data-design` skill).
 3. **Bronze** module: ingest, register in `bronze/MODULES`, run `python -m <package>.bronze`, read the table back.
 4. **Silver** module: conform, register in `silver/MODULES` after its bronze dependencies, run `python -m <package>.silver`, check the reconciliation with bronze.
 5. **Gold** module: publish, register in `gold/MODULES` after its silver dependencies, run `python -m <package>.gold`, check the metrics against a hand-computed example.
@@ -359,7 +364,7 @@ pl.scan_delta("s3://silver/shop_orders", storage_options=STORAGE_OPTIONS).select
 
 ## Table maintenance per layer
 
-The data is small: maintenance is done **only when the design asks for it**, after a measured problem (many small files, slow reads).
+Maintenance is done **only when the design asks for it**, after a measured problem (many small files, slow reads).
 
 | Layer | Profile | Maintenance when needed |
 |---|---|---|
@@ -380,9 +385,9 @@ The data is small: maintenance is done **only when the design asks for it**, aft
 
 **Silver**
 - [ ] `SCHEMA`, `KEY` and the rejection rules match the contract exactly.
-- [ ] Invalid values go to `_rejected` with a clear reason; structural drift fails.
+- [ ] Invalid values and conflicting versions go to `_rejected` with a clear reason; a missing or retyped column fails; an unexpected column is dropped with a warning.
 - [ ] Deduplicated before the merge; running twice gives the same table.
-- [ ] Rows read = valid + rejected (+ filtered), logged.
+- [ ] Rows read = valid + rejected (+ filtered), logged; the rejection threshold and the other `run fails` / `run logs` rules coded in `run()`.
 - [ ] Module registered in `silver/__main__.py`, after its bronze dependencies.
 
 **Gold**
