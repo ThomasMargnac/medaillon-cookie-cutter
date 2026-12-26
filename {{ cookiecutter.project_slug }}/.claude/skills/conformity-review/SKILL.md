@@ -1,6 +1,6 @@
 ---
 name: conformity-review
-description: Two-axis review of the data engineer's code on the ticket branch, run by the data architect. Spec checks that the code does what the ticket, the design and the data contracts ask, no less and no more. Standards checks the team rules that no tool enforces (coding rules, medallion conventions, credentials, Git). Findings are Bloquant or Mineur, and the result is posted as a REVIEW comment on the OpenProject ticket. Use on a DELIVERY addressed to the data architect, first review or re-review after a fix.
+description: Two-axis review of the data engineer's code on the ticket branch, run by the data architect. Spec checks that the code does what the ticket, the design and the data contracts ask, no less and no more. Standards checks the team rules that no tool enforces (coding rules, medallion conventions, credentials, Git). Findings are Bloquant or Mineur, and the result is posted as a REVIEW comment on the ticket. Use on a DELIVERY addressed to the data architect, first review or re-review after a fix.
 ---
 
 # Conformity review

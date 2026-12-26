@@ -23,8 +23,9 @@ Author: {{ cookiecutter.author }}
 │   └─ s3-init/                         <- Configuration directory for the AWS CLI container used to manage RustFS (S3) buckets.
 │       └─ init.sh                                 <- Shell script executed to initialize RustFS buckets at container startup.
 ├─ data/                     <- Local landing zone for raw source files: data/landing/<source>/ (not versioned).
-├─ docs/                     <- Versioned team documents (tracking lives in OpenProject).
-│   └─ architecture/                    <- Designs, data contracts (contracts/) and ADRs (adr/).
+├─ docs/                     <- Team documents.
+│   ├─ architecture/                    <- Designs, data contracts (contracts/) and ADRs (adr/).
+│   └─ tickets/                         <- Ticket tracking when OpenProject is unavailable (only TEMPLATE.md is versioned).
 ├─ src/                      <- Main source code directory containing the data pipeline logic.
 │   ├─ __main__.py                      <- Runs the whole pipeline: `python -m <package>` (bronze -> silver -> gold).
 │   ├─ bronze/                          <- Bronze layer: raw data ingestion. `__main__.py` lists the tables to run.
@@ -146,6 +147,21 @@ Work is tracked in OpenProject, project `{{ cookiecutter.openproject_project }}`
 Only the architecture (designs, data contracts, ADRs) is versioned in `docs/architecture/`.
 
 The agents use the OpenProject MCP server, which must be registered in Claude Code under the name `openproject`, with its URL and API token passed through environment variables (never committed). The status workflow (OpenProject default statuses) is in `CLAUDE.md`: adjust it if your OpenProject workflow uses other statuses.
+
+#### When OpenProject is unavailable
+
+If the OpenProject MCP server isn't registered or doesn't respond, the team keeps working: the project-manager tells you, then tracks the ticket in `docs/tickets/<id>/` with the same comments, statuses and rules (`CLAUDE.md` 2.7).
+
+- **To start a ticket**, write its description yourself, then ask the project-manager to take it (`take #123`, or `take #L1`):
+  ```bash
+  mkdir -p docs/tickets/123
+  cp docs/tickets/TEMPLATE.md docs/tickets/123/ticket.md   # then fill it in
+  ```
+  Use the OpenProject number if the ticket exists there, otherwise a local ID: `L1`, `L2`...
+- **To follow the work**, read `docs/tickets/<id>/comments.md`. After acceptance, set its `Statut` line to `Closed`.
+- **When OpenProject is back**, the project-manager offers to copy the comments and the status there, and does it only if you agree. For a local ID, create the work package first and give its number.
+
+> These files are git-ignored: they exist only on this machine. In a cloud session, they disappear with the container, so save `docs/tickets/` before it ends if the comments haven't been copied to OpenProject.
 
 To start a session without the project-manager, use `claude --agent <other-agent>` or remove the `agent` key from `.claude/settings.json`.
 

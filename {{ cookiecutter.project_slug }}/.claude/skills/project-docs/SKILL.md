@@ -1,11 +1,11 @@
 ---
 name: project-docs
-description: Templates for the PLAN comments the project manager posts on the OpenProject ticket, which cover starting the work with its scope, putting the ticket On hold with the question for the PO, recording the PO's decision, answering a QUESTION, reframing a loop that doesn't converge, and handing over for acceptance. Use before posting any PLAN comment.
+description: Templates for the PLAN comments the project manager posts on the ticket (in OpenProject, or in its local files in fallback mode), which cover starting the work with its scope, resuming a started ticket in fallback mode, putting the ticket On hold with the question for the PO, recording the PO's decision, answering a QUESTION, reframing a loop that doesn't converge, and handing over for acceptance. Use before posting any PLAN comment.
 ---
 
 # PLAN comments
 
-The project manager writes only `PLAN` comments and statuses in OpenProject. It never creates a work package and never edits a ticket's description, fields or attachments: tickets belong to the PO (`CLAUDE.md` 2.1).
+The project manager writes only `PLAN` comments and statuses, in OpenProject or, when it is unavailable, in `docs/tickets/<id>/comments.md` (`CLAUDE.md` 2.7). The templates are the same in both; in fallback mode, cite a comment as `C<n>` instead of `#<comment-id>`. It never creates a work package and never edits a ticket's description, fields or attachments: tickets belong to the PO (`CLAUDE.md` 2.1).
 
 Every comment follows the template in `CLAUDE.md` 2.4, **in French**: header, then `Fait`, `Livrables`, `Points d'attention`, `Attendu`. Keep it short, and point to comments (`#<comment-id>`), files and commits instead of copying them. Reference acceptance criteria as `AC-n`, as numbered in the ticket's description.
 
@@ -27,6 +27,27 @@ Every comment follows the template in `CLAUDE.md` 2.4, **in French**: header, th
 ```
 
 Fill `Existant concerné` from what you found in `docs/architecture/` and `src/`, and the decisions `D<n>` of earlier tickets that bear on this one: the data-architect starts from it.
+
+## Resuming in fallback mode (status unchanged)
+
+Post it as soon as a ticket already started in OpenProject moves to local files (`ticket-fallback` skill). The subagents can no longer read the earlier comments: everything they need from them is here, each fact with its source.
+
+```markdown
+[Project Manager → <agent de la prochaine étape>] PLAN — Reprise en mode de secours
+
+- Fait : OpenProject indisponible (<cause>), suivi repris dans `docs/tickets/<id>/`. État repris :
+    - Statut : `<statut>`. Dernier commentaire : <type, expéditeur, destinataire, #<comment-id>>.
+    - Décisions du PO : D1 : <...> ; D2 : <...> ou aucune.
+    - Itérations : <n> `REVIEW` KO, <n> `Test failed`.
+    - Questions en attente : <...> ou aucune.
+- Livrables :
+    - Branche : `<branche>` (dernier commit `<id>`) ou —
+    - Fichiers : <design, contrats, tests et modules déjà présents>.
+- Points d'attention : source de chaque information : <OpenProject lu dans cette session, fichiers de la branche, PO>. Informations perdues : <...> ou aucune.
+- Attendu : <prochaine étape, avec ce que le commentaire d'origine demandait>.
+```
+
+When `ticket.md` doesn't exist, add the description quoted word for word after the four items, under `### Description du ticket (copie d'OpenProject)`.
 
 ## DoR not met, or a question for the PO (status `On hold`)
 
