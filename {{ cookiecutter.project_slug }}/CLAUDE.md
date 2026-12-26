@@ -6,7 +6,7 @@ Small data platform built by a team of AI agents coordinated by a project manage
 
 **Language**:
 - Everything written in the repository is in English: code, code comments, docs, commit messages.
-- Everything written in OpenProject is in French: every comment, labels and content (see 2.4). Only the fixed identifiers stay as they are: agent names (`Project Manager`...), comment types (`PLAN`...) and statuses (`In progress`...).
+- Everything written in OpenProject, or in `docs/tickets/` when it is unavailable (2.7), is in French: every comment, labels and content (see 2.4). Only the fixed identifiers stay as they are: agent names (`Project Manager`...), comment types (`PLAN`...) and statuses (`In progress`...).
 - The project manager talks to the user in French.
 
 ### 1.1. Medallion architecture
@@ -52,7 +52,7 @@ When a second table needs a helper, move it to `utils/` with a docstring (see 4.
 ## 2. Team protocol
 ### 2.1. Core rules
  
-- **OpenProject is the single source of truth.** Anything that matters (decisions, deliveries, questions, test results) is written as a comment on the ticket. If it is not on the ticket, it does not exist for the team.
+- **OpenProject is the single source of truth.** Anything that matters (decisions, deliveries, questions, test results) is written as a comment on the ticket. If it is not on the ticket, it does not exist for the team. When OpenProject is unavailable, the ticket moves to local files and the work goes on (2.7).
 - **One ticket at a time.** No new ticket starts until the previous one is `Tested`, `On hold` or `Closed`.
 - **Autonomy by default.** Agents decide on their own, except in the cases listed in section 2.5.
 - **Tickets belong to the PO** (the human). Agents **comment** and **change statuses**. They do not create tickets (no task, bug or child work package) and do not edit the description, fields or attachments. A defect is listed in a `TEST` comment; the PO decides whether it deserves its own ticket.
@@ -122,7 +122,7 @@ Agents stop **only** in the following cases:
 1. **Ambiguous or incomplete ticket**: lacking precision, contradictory or untestable criteria.
 2. **Two `Test failed` or three `REVIEW` KO** on the same ticket.
 3. **Ticket is `Tested`**: acceptance by the PO.
-4. **External blocker**: missing access, unavailable source, missing credentials.
+4. **External blocker**: missing access, unavailable source, missing credentials. OpenProject being unavailable is not one: switch to fallback mode (2.7).
 5. **Destructive, costly or breaking action**: deleting or overwriting a table or data, calling a paid API, adding a dependency, or a breaking change to a data contract already on `main` (renamed, removed or retyped column, changed key or grain).
  
 Subagents cannot ask the PO directly. They post the comment `QUESTION`, stop and hand back to the PM. The PM asks the PO in the session and sets the ticket to `On hold` if the answer has to be waited for.
@@ -131,11 +131,30 @@ Outside these cases, agents decide on their own and explain their choices in the
 
 ### 2.6. Git
  
-- One branch per ticket, created from an up-to-date `main`: `<type>/<id>-<short-slug>`, where `<type>` is a Conventional Commits type matching the main nature of the work (`feat`, `fix`, `refactor`, `perf`, `docs`, `chore`…) and `<id>` is the OpenProject ID (e.g. `feat/123-ingestion-clients`, `fix/145-null-emails`).
+- One branch per ticket, created from an up-to-date `main`: `<type>/<id>-<short-slug>`, where `<type>` is a Conventional Commits type matching the main nature of the work (`feat`, `fix`, `refactor`, `perf`, `docs`, `chore`…) and `<id>` is the OpenProject ID, or the local ID in fallback mode (`L1`, see 2.7) (e.g. `feat/123-ingestion-clients`, `fix/145-null-emails`).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org): `<type>(<optional scope>): <description>`, imperative, lowercase, no OpenProject reference (e.g. `feat(clients): add customer deduplication`, `test(clients): add uniqueness checks`). Breaking change → `!` after the type/scope.
 - Agents commit and push **only to the ticket branch**. They never write to `main`, never merge and never use `--force`.
 - Who commits: the data-architect creates the ticket branch and commits `docs/architecture/`; the data-engineer commits `src/` and `tests/`, including the qa-analyst's tests. The qa-analyst and the project-manager never commit.
 - The PO merges during acceptance.
+
+### 2.7. Fallback mode: OpenProject unavailable
+
+The team keeps working when the OpenProject MCP server is down: the ticket moves to local, git-ignored files, and everything else in this file still applies (roles, statuses, comment format, handoffs, stop cases, git).
+
+| In OpenProject | In fallback mode |
+|---|---|
+| Ticket description | `docs/tickets/<id>/ticket.md`, written by the PO from `docs/tickets/TEMPLATE.md`. Agents never create or edit it. |
+| Comment `#<comment-id>` | Comment `C<n>`, added at the end of `docs/tickets/<id>/comments.md` |
+| Status | `Statut` line of `comments.md` |
+| Ticket ID | The OpenProject number, or `L1`, `L2`... for a ticket that doesn't exist there yet |
+
+- **Unavailable** means that the `mcp__openproject` tools are missing, or that a call fails, then fails again on one retry, because of the connection, a timeout, the authentication or a server error. A ticket that doesn't exist, a refused status change or an invalid field is an answer from OpenProject, not an outage: handle it there.
+- **The switch is automatic.** The Project Manager switches the ticket, tells the PO in one line and goes on, without waiting for an agreement. It stops only if nobody has the ticket's description: the PO then writes `ticket.md`.
+- **One place at a time.** A ticket is tracked either in OpenProject or in its files, never in both. The `Suivi actif` line of `comments.md` says which.
+- **The return needs the PO's agreement.** When OpenProject responds again, the Project Manager offers to copy the comments and the status back. It writes nothing there before the PO says yes.
+- **Never work around the outage** another way: no direct call to the OpenProject API, no search for its token, no change to the MCP configuration.
+
+The file formats and the steps (posting, switching, resuming a started ticket, copying back) are in `.claude/skills/ticket-fallback/SKILL.md`: read it as soon as an OpenProject call fails or you are given a `C<n>` comment ID.
 
 ## 3. Methodology
 

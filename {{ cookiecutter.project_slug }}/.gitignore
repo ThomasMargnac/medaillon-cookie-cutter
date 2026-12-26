@@ -8,6 +8,10 @@ __pycache__/
 htmlcov/
 data/
 
+# Tickets tracked locally when OpenProject is unavailable: only the template is versioned
+docs/tickets/*
+!docs/tickets/TEMPLATE.md
+
 # Files
 .coverage
 .coverage.*

@@ -1,6 +1,6 @@
 # Design template: `docs/architecture/<ticket-id>-design.md`
 
-`<ticket-id>` is the OpenProject work package number, e.g. `docs/architecture/123-design.md`.
+`<ticket-id>` is the OpenProject work package number, e.g. `docs/architecture/123-design.md`, or the local ID of a ticket created in fallback mode (`CLAUDE.md` 2.7), e.g. `docs/architecture/L1-design.md`.
 
 ```markdown
 # #<ticket-id> <ticket title> — Design

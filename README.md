@@ -9,7 +9,7 @@ A Cookiecutter template for a local medallion data platform (bronze -> silver ->
 - [Poetry](https://python-poetry.org/docs/#installation) 2.2+
 - [Git](https://git-scm.com/downloads) 2.28+, with `user.name` and `user.email` configured
 - [Docker](https://docs.docker.com/get-docker/) with the Compose plugin (`docker compose`), to run the storage
-- Optional, for the AI agent team: [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) and an [OpenProject](https://www.openproject.org) instance with its MCP server registered in Claude Code as `openproject`
+- Optional, for the AI agent team: [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) and an [OpenProject](https://www.openproject.org) instance with its MCP server registered in Claude Code as `openproject` (when it is unavailable, the agents track the tickets in local files)
 
 ## Usage
 
